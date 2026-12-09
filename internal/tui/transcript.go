@@ -6,6 +6,7 @@ import (
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 )
 
 var transcriptDimStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("#666666"))
@@ -35,27 +36,23 @@ func NewTranscriptViewport(width, height int) TranscriptViewport {
 // AppendCommitted appends text to the committed transcript, clears partial,
 // rebuilds viewport content, and scrolls to bottom if autoScroll is enabled.
 func (t *TranscriptViewport) AppendCommitted(text string) {
-	if t.committed == "" {
-		t.committed = text
-	} else {
-		t.committed = t.committed + " " + text
+	if t.committed != "" {
+		text = t.committed + " " + text
 	}
-	t.partial = ""
-	t.rebuildContent()
-	if t.autoScroll {
-		t.viewport.GotoBottom()
-	}
+	t.setText(text, "")
 }
 
-// SetPartial sets the current partial (in-progress) text shown in dim style
-// and scrolls to bottom if autoScroll is enabled, so wrapped partial text
-// stays in view as it grows.
+// SetPartial sets the current partial (in-progress) text shown in dim style.
 func (t *TranscriptViewport) SetPartial(text string) {
-	t.partial = text
-	t.rebuildContent()
-	if t.autoScroll {
-		t.viewport.GotoBottom()
+	t.setText(t.committed, text)
+}
+
+func (t *TranscriptViewport) setText(committed, partial string) {
+	if t.committed == committed && t.partial == partial {
+		return
 	}
+	t.committed, t.partial = committed, partial
+	t.rebuildContent()
 }
 
 // SetCursor sets the styled single-cell VU cursor appended at the text
@@ -67,62 +64,39 @@ func (t *TranscriptViewport) SetCursor(cursor string) {
 	}
 	t.cursor = cursor
 	t.rebuildContent()
-	if t.autoScroll {
-		t.viewport.GotoBottom()
-	}
 }
 
 // SetSize updates the viewport dimensions and rebuilds content.
 func (t *TranscriptViewport) SetSize(width, height int) {
-	t.width = width
-	t.height = height
-	t.viewport.Width = width
-	t.viewport.Height = height
-	t.rebuildContent()
+	if t.setBounds(width, height) {
+		t.rebuildContent()
+	}
+}
+
+func (t *TranscriptViewport) setBounds(width, height int) bool {
+	if t.width == width && t.height == height {
+		return false
+	}
+	t.width, t.height = width, height
+	t.viewport.Width, t.viewport.Height = width, height
+	return true
 }
 
 // Update delegates to the underlying viewport and manages auto-scroll state.
 func (t TranscriptViewport) Update(msg tea.Msg) (TranscriptViewport, tea.Cmd) {
+	if key, ok := msg.(tea.KeyMsg); ok && key.Type == tea.KeyEnd {
+		t.autoScroll = true
+		t.viewport.GotoBottom()
+		return t, nil
+	}
 	var cmd tea.Cmd
 	t.viewport, cmd = t.viewport.Update(msg)
-
-	// Re-engage auto-scroll if we've scrolled to the bottom.
-	if t.viewport.AtBottom() {
-		t.autoScroll = true
-	}
-
-	// Disengage auto-scroll on upward scroll key presses.
-	if keyMsg, ok := msg.(tea.KeyMsg); ok {
-		switch keyMsg.String() {
-		case "up", "pgup", "k", "u", "ctrl+u", "b":
-			t.autoScroll = false
-		}
-	}
-
+	t.autoScroll = t.viewport.AtBottom()
 	return t, cmd
 }
 
-// View renders the viewport. If not at the bottom and there's content,
-// overlays a "↓ live" indicator at the bottom-right.
 func (t TranscriptViewport) View() string {
-	view := t.viewport.View()
-	if !t.autoScroll && t.height > 0 {
-		indicator := transcriptDimStyle.Render("↓ live")
-		lines := strings.Split(view, "\n")
-		if len(lines) > 0 {
-			lastIdx := len(lines) - 1
-			lastLine := lines[lastIdx]
-			// Measure visible width of last line (strip ANSI for padding calc).
-			// Use simple padding to right-align.
-			padWidth := t.width - lipgloss.Width(lastLine) - lipgloss.Width(indicator)
-			if padWidth < 0 {
-				padWidth = 0
-			}
-			lines[lastIdx] = lastLine + strings.Repeat(" ", padWidth) + indicator
-			view = strings.Join(lines, "\n")
-		}
-	}
-	return view
+	return t.viewport.View()
 }
 
 // IsAutoScroll returns whether auto-scroll is currently engaged.
@@ -132,67 +106,71 @@ func (t TranscriptViewport) IsAutoScroll() bool {
 
 // rebuildContent rebuilds the viewport content from committed + partial text.
 func (t *TranscriptViewport) rebuildContent() {
-	t.viewport.SetContent(wrapTranscript(t.committed, t.partial, t.width, t.cursor))
+	t.setContent(wrapTranscript(t.committed, t.partial, t.width, t.cursor))
 }
 
-// wrapTranscript word-wraps committed + partial together so the partial text
-// continues onto new lines instead of overflowing the last committed line.
-// Partial words are rendered with transcriptDimStyle; committed words are
-// rendered plain. Word boundaries are spaces; words longer than width stay
-// on their own line (they are not broken). The styled single-cell cursor is
-// appended directly after the last word; one cell is reserved for it on the
-// final line so it never wraps onto a line by itself.
-func wrapTranscript(committed, partial string, width int, cursor string) string {
-	if width <= 0 {
-		return committed + " " + partial + cursor
+func (t *TranscriptViewport) setContent(content string) {
+	t.viewport.SetContent(content)
+	if t.autoScroll || t.viewport.PastBottom() {
+		t.viewport.GotoBottom()
 	}
+}
 
+// wrapTranscript wraps by terminal cells and keeps the cursor with the last
+// word when it fits. Break long tokens rather than clipping them out of history.
+func wrapTranscript(committed, partial string, width int, cursor string) string {
 	type wrapWord struct {
 		text string
 		dim  bool
 	}
 	var words []wrapWord
-	for _, w := range strings.Fields(committed) {
+	for _, w := range strings.Fields(terminalText(committed)) {
 		words = append(words, wrapWord{text: w})
 	}
-	for _, w := range strings.Fields(partial) {
+	for _, w := range strings.Fields(terminalText(partial)) {
 		words = append(words, wrapWord{text: w, dim: true})
-	}
-	if len(words) == 0 {
-		return cursor
-	}
-
-	cursorW := 0
-	if cursor != "" {
-		cursorW = lipgloss.Width(cursor)
 	}
 
 	var b strings.Builder
 	lineLen := 0
 	for i, w := range words {
-		wordLen := len(w.text)
+		wordLen := ansi.StringWidth(w.text)
 		fitLen := wordLen
 		if i == len(words)-1 {
-			fitLen += cursorW
+			fitLen += ansi.StringWidth(cursor)
 		}
-		render := w.text
-		if w.dim {
-			render = transcriptDimStyle.Render(w.text)
+		if lineLen > 0 {
+			if lineLen+1+fitLen > width {
+				b.WriteByte('\n')
+				lineLen = 0
+			} else {
+				b.WriteByte(' ')
+				lineLen++
+			}
 		}
-		switch {
-		case i == 0 || lineLen == 0:
-			b.WriteString(render)
-			lineLen = wordLen
-		case lineLen+1+fitLen > width:
-			b.WriteByte('\n')
-			b.WriteString(render)
-			lineLen = wordLen
-		default:
-			b.WriteByte(' ')
-			b.WriteString(render)
-			lineLen += 1 + wordLen
+		if wordLen > width {
+			for j, chunk := range strings.Split(ansi.Hardwrap(w.text, width, false), "\n") {
+				if j > 0 {
+					b.WriteByte('\n')
+				}
+				chunk = ansi.Truncate(chunk, width, "…")
+				writeTranscriptWord(&b, chunk, w.dim)
+				lineLen = ansi.StringWidth(chunk)
+			}
+		} else {
+			writeTranscriptWord(&b, w.text, w.dim)
+			lineLen += wordLen
 		}
 	}
-	b.WriteString(cursor)
+	if lineLen+ansi.StringWidth(cursor) <= width {
+		b.WriteString(cursor)
+	}
 	return b.String()
+}
+
+func writeTranscriptWord(b *strings.Builder, text string, dim bool) {
+	if dim {
+		text = transcriptDimStyle.Render(text)
+	}
+	b.WriteString(text)
 }

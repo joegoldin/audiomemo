@@ -42,6 +42,7 @@ func StartSidePreview(ctx context.Context, cfg *config.Config, backend string, i
 		if s == nil {
 			return nil, fmt.Errorf("%s has no live transcription backend", backend)
 		}
+		s.trackPreview = true
 		p.Views[i] = s
 	}
 	for i, s := range p.Views {
@@ -96,14 +97,50 @@ func (p *SidePreview) PCM() ([]byte, error) {
 	return p.pcm.Bytes(), p.err
 }
 
-func (p *SidePreview) Snapshot() st.Preview {
+func (p *SidePreview) levels() [2]float64 {
 	p.mu.Lock()
 	levels := p.level
 	if time.Since(p.lastAudio) > 250*time.Millisecond {
 		levels = [2]float64{}
 	}
 	p.mu.Unlock()
+	return levels
+}
+
+func (p *SidePreview) Snapshot() st.Preview {
+	levels := p.levels()
 	return st.Preview{Split: true, Us: p.Views[0].Caption(levels[0]), Them: p.Views[1].Caption(levels[1])}
+}
+
+// TimedPreviewText spans the first and last updates of a recognition result,
+// not the timestamps of the spoken audio.
+type TimedPreviewText struct {
+	At, Through time.Time
+	Text        string
+}
+
+type SidePreviewUpdate struct {
+	Committed []TimedPreviewText
+	Draft     TimedPreviewText
+	Level     float64
+}
+
+// Timeline returns new committed text since each lane's consumed count and
+// the current drafts. The desktop's bounded caption snapshot is independent.
+func (p *SidePreview) Timeline(consumed [2]int) [2]SidePreviewUpdate {
+	levels := p.levels()
+	var updates [2]SidePreviewUpdate
+	for i, s := range p.Views {
+		s.mu.Lock()
+		update := SidePreviewUpdate{
+			Committed: append([]TimedPreviewText(nil), s.previewCommits[consumed[i]:]...),
+			Draft:     s.previewDraft,
+			Level:     levels[i],
+		}
+		s.mu.Unlock()
+		updates[i] = update
+	}
+	return updates
 }
 
 func (s *Streamer) Caption(level float64) st.CaptionLane {

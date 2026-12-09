@@ -294,7 +294,7 @@ func runScribe(cmd *cobra.Command, args []string) error {
 		if scNoRecord {
 			model.DisableBatch()
 		}
-		p := tea.NewProgram(model, ui.Options(tea.WithAltScreen())...)
+		p := tea.NewProgram(model, ui.Options(tea.WithAltScreen(), tea.WithMouseCellMotion())...)
 		if _, err := p.Run(); err != nil {
 			return err
 		}

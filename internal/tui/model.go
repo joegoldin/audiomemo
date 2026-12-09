@@ -2,7 +2,6 @@ package tui
 
 import (
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/charmbracelet/bubbles/key"
@@ -22,7 +21,7 @@ const (
 
 // StartFunc creates and starts a new Recorder for a deferred clip, optionally
 // with a live-transcription Streamer. The string is a stream-unavailable note
-// ("" when streaming started) rendered dim below the transcript.
+// ("" when streaming started) rendered dim above the transcript.
 type StartFunc func() (*record.Recorder, *transcribe.Streamer, string, error)
 
 type Model struct {
@@ -46,6 +45,7 @@ type Model struct {
 	streamer      *transcribe.Streamer
 	sides         *transcribe.SidePreview
 	transcript    TranscriptViewport
+	timeline      sideTimeline
 	streamWarning error
 	streamErr     error
 	streamNote    string // e.g. "live transcription unavailable: ..."
@@ -87,7 +87,7 @@ type streamErrMsg error
 type streamWarningMsg struct{ err error }
 
 func NewModel(rec *record.Recorder, opts record.RecordOpts) *Model {
-	return &Model{
+	m := &Model{
 		state:      StateRecording,
 		recorder:   rec,
 		opts:       opts,
@@ -95,6 +95,8 @@ func NewModel(rec *record.Recorder, opts record.RecordOpts) *Model {
 		level:      -60, // silence floor until the first RMS reading arrives
 		transcript: NewTranscriptViewport(60, 10),
 	}
+	m.resizePreviews()
+	return m
 }
 
 func NewModelWithStreamer(rec *record.Recorder, opts record.RecordOpts, streamer *transcribe.Streamer) *Model {
@@ -110,7 +112,7 @@ func NewClipsModel(startFunc StartFunc, rec *record.Recorder, streamer *transcri
 	if rec == nil {
 		initialState = StateReady
 	}
-	return &Model{
+	m := &Model{
 		state:        initialState,
 		recorder:     rec,
 		streamer:     streamer,
@@ -123,12 +125,15 @@ func NewClipsModel(startFunc StartFunc, rec *record.Recorder, streamer *transcri
 		savedMessage: savedMessage,
 		startFunc:    startFunc,
 	}
+	m.resizePreviews()
+	return m
 }
 
-// SetStreamNote sets a dim informational note shown below the transcript,
+// SetStreamNote sets a dim informational note shown above the transcript,
 // e.g. "live transcription unavailable: no ElevenLabs API key configured".
 func (m *Model) SetStreamNote(note string) {
 	m.streamNote = note
+	m.resizePreviews()
 }
 
 // SetOutLabel replaces the out: line's file path, for a run whose audio has
@@ -143,7 +148,11 @@ func (m *Model) DisableBatch() {
 	m.noBatch = true
 }
 
-func (m *Model) SetSidePreview(p *transcribe.SidePreview) { m.sides = p }
+func (m *Model) SetSidePreview(p *transcribe.SidePreview) {
+	m.sides = p
+	m.timeline = sideTimeline{}
+	m.resizePreviews()
+}
 
 func (m *Model) Init() tea.Cmd {
 	cmds := []tea.Cmd{tickCmd()}
@@ -227,17 +236,14 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.height = msg.Height
-		// header + mic + out + 2 separators + keys = 6 fixed rows, plus up to
-		// 2 optional rows (saved message, stream error/note).
-		viewportHeight := msg.Height - 8
-		if viewportHeight < 4 {
-			viewportHeight = 4
-		}
-		m.transcript.SetSize(msg.Width, viewportHeight)
+		m.resizePreviews()
 		return m, nil
 
 	case tea.KeyMsg:
 		return m.handleKey(msg)
+
+	case tea.MouseMsg:
+		return m.handlePreviewMouse(msg)
 
 	case tickMsg:
 		if m.state == StateRecording {
@@ -248,8 +254,14 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		} else {
 			m.vu.Push(0)
 		}
-		paused := m.muted || m.state != StateRecording
-		m.transcript.SetCursor(renderVUCursor(m.vu.Level(), paused))
+		if m.sides != nil {
+			if m.timeline.update(m.sides.Timeline(m.timeline.consumed())) {
+				m.rebuildTimeline(m.recordingLayout().box.columns)
+			}
+		} else {
+			paused := m.muted || m.state != StateRecording
+			m.transcript.SetCursor(renderVUCursor(m.vu.Level(), paused))
+		}
 		return m, tickCmd()
 
 	case levelMsg:
@@ -273,24 +285,22 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case streamWarningMsg:
 		m.streamWarning = msg.err
+		m.resizePreviews()
 		return m, listenStreamWarning(m.streamer)
 
 	case streamErrMsg:
-		// Keep liveTranscription true so the transcript captured before the
-		// failure stays visible. The error line below the transcript informs
-		// the user that streaming stopped; recording continues unaffected.
+		// Keep the transcript visible when recognition stops but recording continues.
 		m.streamErr = error(msg)
+		m.resizePreviews()
 		return m, nil
 	}
 	return m, nil
 }
 
 func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	var cmd tea.Cmd
 	switch msg.String() {
 	case "up", "down", "pgup", "pgdown", "end":
-		m.transcript, cmd = m.transcript.Update(msg)
-		return m, cmd
+		return m.scrollPreview(msg)
 	}
 
 	switch {
@@ -340,6 +350,7 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.startTime = time.Now()
 			m.elapsed = 0
 			m.savedMessage = ""
+			m.resizePreviews()
 			m.muted = false
 			cmds := []tea.Cmd{listenLevel(m.recorder), listenDone(m.recorder)}
 			if m.streamer != nil {
@@ -365,104 +376,6 @@ var (
 	infoStyle      = lipgloss.NewStyle().Foreground(lipgloss.Color("#a1a1aa"))
 	streamErrStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("#f59e0b")).Bold(true)
 )
-
-func (m *Model) View() string {
-	// Status line
-	var status string
-	switch {
-	case m.state == StateSaved:
-		status = savedStyle.Render("✓ SAVED")
-	case m.state == StateReady:
-		status = readyStyle.Render("⏳ READY")
-	case m.muted:
-		status = muteStyle.Render("🔇 MUTED")
-	default:
-		status = recStyle.Render("● REC")
-	}
-
-	dur := formatDuration(m.elapsed)
-	var clipInfo string
-	if m.clipsMode {
-		clipInfo = dimStyle.Render(fmt.Sprintf("  clip %d", m.clipNumber))
-	}
-	left := fmt.Sprintf("  %s  %s%s", status, dur, clipInfo)
-	info := dimStyle.Render(fmt.Sprintf("%dkHz %s", m.opts.SampleRate/1000, channelStr(m.opts.Channels)))
-	right := info + vuDBText.Render("  "+formatDB(m.vu.Level())+"  ")
-	pad := m.width - lipgloss.Width(left) - lipgloss.Width(right)
-	if pad < 2 {
-		pad = 2
-	}
-	header := left + strings.Repeat(" ", pad) + right
-
-	// Info
-	micDisplay := m.opts.Device
-	if m.opts.DeviceLabel != "" {
-		micDisplay = m.opts.DeviceLabel
-	}
-	micLine := infoStyle.Render(fmt.Sprintf("  mic: %s", micDisplay))
-	out := m.opts.OutputPath
-	if m.outLabel != "" {
-		out = m.outLabel
-	}
-	outLine := infoStyle.Render(fmt.Sprintf("  out: %s", out))
-
-	// Saved message (clips mode, between clips)
-	var savedLine string
-	if m.savedMessage != "" {
-		savedLine = savedStyle.Render(fmt.Sprintf("  ✓ %s", m.savedMessage))
-	}
-
-	// Keys
-	var keys string
-	if m.clipsMode {
-		if m.state == StateReady {
-			keys = dimStyle.Render("  [space/m] record  [q]uit  [Q]uit+transcribe")
-		} else {
-			keys = dimStyle.Render("  [↑↓] scroll  [m]ute  [q] save clip  [Q]uit+transcribe")
-		}
-	} else if m.noBatch {
-		keys = dimStyle.Render("  [↑↓] scroll  [m]ute  [q]uit")
-	} else {
-		keys = dimStyle.Render("  [↑↓] scroll  [m]ute  [q]uit  [Q]uit+transcribe")
-	}
-
-	sepWidth := m.width
-	if sepWidth <= 0 {
-		sepWidth = 60
-	}
-	sep := dimStyle.Render(strings.Repeat("─", sepWidth))
-
-	parts := []string{header, micLine, outLine}
-	if savedLine != "" {
-		parts = append(parts, savedLine)
-	}
-	if m.sides == nil {
-		parts = append(parts, sep, m.transcript.View())
-	} else {
-		p := m.sides.Snapshot()
-		for i, lane := range []string{p.Us.Stable + " " + p.Us.Tentative, p.Them.Stable + " " + p.Them.Tentative} {
-			level := []float64{p.Us.Level, p.Them.Level}[i]
-			text := []rune(strings.TrimSpace(lane))
-			if len(text) == 0 {
-				text = []rune("Listening…")
-			}
-			if len(text) > 180 {
-				text = append([]rune("…"), text[len(text)-180:]...)
-			}
-			parts = append(parts, sep, infoStyle.Render("  "+[]string{"Us", "Them"}[i]+" "+renderVUCursor(level, m.muted)), lipgloss.NewStyle().Width(max(1, m.width-4)).Render(string(text)))
-		}
-	}
-	if m.streamErr != nil {
-		parts = append(parts, streamErrStyle.Render(fmt.Sprintf("  ⚠ live transcription stopped: %v", m.streamErr)))
-	} else if m.streamWarning != nil {
-		parts = append(parts, dimStyle.Render(fmt.Sprintf("  %v", m.streamWarning)))
-	} else if m.streamNote != "" {
-		parts = append(parts, dimStyle.Render("  "+m.streamNote))
-	}
-	parts = append(parts, sep, keys)
-
-	return lipgloss.JoinVertical(lipgloss.Left, parts...)
-}
 
 func formatDuration(d time.Duration) string {
 	h := int(d.Hours())

@@ -57,6 +57,12 @@ type Streamer struct {
 	file      *os.File
 	once      sync.Once
 
+	// Split previews keep receipt times alongside the committed text. The
+	// streaming providers do not all return timestamps on the audio clock.
+	trackPreview   bool
+	previewCommits []TimedPreviewText
+	previewDraft   TimedPreviewText
+
 	// Tests can substitute the managed process without loading models.
 	startLocal func(context.Context, config.NemoConfig) (string, nemoAuth, func(), error)
 }
@@ -417,6 +423,17 @@ func (s *Streamer) report(ch chan error, err error) {
 }
 func (s *Streamer) partial(text string) {
 	s.mu.Lock()
+	if s.trackPreview && s.draft != text {
+		if strings.TrimSpace(text) == "" {
+			s.previewDraft = TimedPreviewText{}
+		} else {
+			now := time.Now()
+			if s.previewDraft.At.IsZero() {
+				s.previewDraft.At = now
+			}
+			s.previewDraft.Through, s.previewDraft.Text = now, text
+		}
+	}
 	s.draft = text
 	s.mu.Unlock()
 	select {
@@ -436,6 +453,16 @@ func (s *Streamer) commit(text string) error {
 		return nil
 	}
 	s.committed = append(s.committed, text)
+	if s.trackPreview {
+		result := s.previewDraft
+		if result.At.IsZero() {
+			result.At = time.Now()
+			result.Through = result.At
+		}
+		result.Text = text
+		s.previewCommits = append(s.previewCommits, result)
+		s.previewDraft = TimedPreviewText{}
+	}
 	if _, err := fmt.Fprintln(s.writer, text); err != nil {
 		return err
 	}

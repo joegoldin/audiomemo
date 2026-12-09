@@ -618,6 +618,13 @@ there is no final pass or audio retained for one.
 The final labels identify inputs, not people within an input. A previously
 mixed audio file has no Us/Them provenance to recover.
 
+The terminal preview follows new text. Us and Them share one timeline: scroll
+both with the mouse wheel, arrow keys, or Page Up and Page Down. Press End to
+return to live text. Elapsed-time labels mark the first text, the next text
+after a gap of at least five seconds, and new sections about every 30 seconds
+while text is coming in. The labels use live recognition updates, not exact
+word times, and are not written to the saved transcript.
+
 ## Desktop dictation, meetings, and live captions
 
 The desktop is optional. `record`, `rect`, `recw`, `scribe`, `transcribe`, their pipes, and `record --stream` do not depend on it. **Quick Scribe** is for ephemeral dictation; standalone **`scribe`** still saves a transcript. **Meetings** intentionally keep the original inputs *and* a listening mix. Desktop modes do not use the ordinary CLI's configured cloud fallback.
