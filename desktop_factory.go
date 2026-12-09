@@ -29,6 +29,9 @@ func desktopOptions(_ context.Context, path string) (desktopservice.Options, err
 	root := c.ResolveOutputDir()
 	opts := meetingfinal.Options{Nemo: c.Transcribe.Nemo, Language: c.Transcribe.Language}
 	return desktopservice.Options{Desktop: nativeDesktop(), Paste: c.Desktop.Paste,
+		StartCaption: func(ctx context.Context, emit func(st.Preview)) (<-chan error, error) {
+			return startCaptions(ctx, c, emit)
+		},
 		StartQuick: func(ctx context.Context, id, dev string, both bool, emit func(st.Preview), finish func(string)) (st.Quick, error) {
 			return quickscribe.Start(ctx, c, id, dev, both, emit, finish)
 		},

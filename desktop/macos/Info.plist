@@ -25,7 +25,7 @@
     <key>LSUIElement</key>
     <true/>
     <key>NSAudioCaptureUsageDescription</key>
-    <string>AudioMemo records system audio locally when you select a meeting group with a System audio source.</string>
+    <string>AudioMemo uses system audio for Live Captions and for meetings with a System audio source. Live Captions do not save audio or text.</string>
     <key>NSMicrophoneUsageDescription</key>
     <string>AudioMemo records your microphone locally when you start Quick Scribe or select a meeting group with a microphone.</string>
 </dict>

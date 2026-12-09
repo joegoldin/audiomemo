@@ -116,8 +116,9 @@ static const CGFloat captionCardGap = 10;
     BOOL refining = [phase isEqualToString:@"finalizing"];
     BOOL starting = [phase isEqualToString:@"starting"];
     BOOL meeting = [phase isEqualToString:@"meeting"];
+    BOOL listening = [phase isEqualToString:@"captioning"];
     BOOL busy = starting || refining;
-    BOOL compact = !recording && !busy && !meeting;
+    BOOL compact = !recording && !busy && !meeting && !listening;
     NSColor *blue = [NSColor colorWithSRGBRed:0.65 green:0.83 blue:1 alpha:1];
     NSColor *violet = [NSColor colorWithSRGBRed:0.85 green:0.77 blue:1 alpha:1];
     NSRect box = self.bounds;
@@ -133,6 +134,7 @@ static const CGFloat captionCardGap = 10;
     if (starting) title = @"Opening audio…";
     else if (refining) title = @"Refining transcript…";
     else if (meeting) title = @"Meeting · Live draft";
+    else if (listening) title = @"Live captions · Desktop audio";
     else if ([phase isEqualToString:@"copied"]) title = @"Copied to clipboard";
     else if ([phase isEqualToString:@"ready"]) title = @"Result ready · audiomemo dictate last";
     else if ([phase isEqualToString:@"failed"]) title = @"No result · Check audiomemo status";
@@ -277,6 +279,7 @@ static NSImage *trayImage(AMTrayIcon icon, int frame) {
 @property(nonatomic, strong) NSMenuItem *dictateBoth;
 @property(nonatomic, strong) NSMenuItem *cancel;
 @property(nonatomic, strong) NSMenuItem *meeting;
+@property(nonatomic, strong) NSMenuItem *liveCaptions;
 @property(nonatomic, strong) NSMenuItem *chooseMeeting;
 @property(nonatomic, strong) AMCaptionPanel *panel;
 @property(nonatomic, strong) AMCaptionView *caption;
@@ -373,6 +376,7 @@ static OSStatus onHotKey(EventHandlerCallRef call, EventRef event, void *data) {
     self.cancel.hidden = YES;
     self.meeting = [self add:@"Start Meeting" tag:AMStartMeeting menu:menu];
     self.chooseMeeting = [self add:@"Choose Meeting Group…" tag:-2 menu:menu];
+    self.liveCaptions = [self add:@"Start Live Captions" tag:AMStartCaption menu:menu];
     [self add:@"Copy Last Result" tag:AMCopyLast menu:menu];
     // A host can map the Dictation consumer key to F18 without an event tap.
     BOOL useF18 = [NSProcessInfo.processInfo.environment[@"AUDIOMEMO_MAC_HOTKEY"] isEqualToString:@"F18"];
@@ -440,7 +444,7 @@ static OSStatus onHotKey(EventHandlerCallRef call, EventRef event, void *data) {
     if (action != AMQuit && ![self active]) return;
     BOOL startDictate = action == AMStartDictate || action == AMStartDictateBoth;
     BOOL toggleDictate = action == AMToggle || action == AMToggleBoth;
-    if ((action == AMStartMeeting || startDictate || toggleDictate) && !self.item.button.window.isVisible) return;
+    if ((action == AMStartMeeting || action == AMStartCaption || startDictate || toggleDictate) && !self.item.button.window.isVisible) return;
     AMTarget *prior = self.gestureTarget;
     if (startDictate || (toggleDictate && self.dictate.tag != AMStopDictate)) {
         self.gestureTarget = snapshot(YES);
@@ -536,7 +540,7 @@ void am_ui_stop(void) {
 }
 
 void am_ui_render(void *ptr, const char *title, const char *status, const char *warning,
-                  int dictate, int meeting, int cancel, int icon) {
+                  int dictate, int meeting, int caption, int cancel, int icon) {
     AMDesktop *ui = (__bridge AMDesktop *)ptr;
     [ui updateTrayIcon:(AMTrayIcon)icon];
     ui.item.button.toolTip = [NSString stringWithFormat:@"AudioMemo — %@", text(title)];
@@ -557,6 +561,9 @@ void am_ui_render(void *ptr, const char *title, const char *status, const char *
     ui.meeting.tag = meeting == 1 ? AMStartMeeting : meeting == 2 ? AMStopMeeting : -1;
     ui.meeting.title = meeting == 2 ? @"Stop Meeting" : @"Start Meeting";
     ui.chooseMeeting.enabled = meeting == 1;
+    ui.liveCaptions.enabled = caption != 0;
+    ui.liveCaptions.tag = caption == 1 ? AMStartCaption : caption == 2 ? AMStopCaption : -1;
+    ui.liveCaptions.title = caption == 2 ? @"Stop Live Captions" : @"Start Live Captions";
 }
 
 static NSAttributedString *captionLine(NSString *done, NSString *draft, NSString *empty) {
@@ -587,9 +594,10 @@ void am_ui_caption(void *ptr, const char *sessionID, const char *phase, const ch
         return;
     }
     BOOL meeting = [stage isEqualToString:@"meeting"];
+    BOOL listening = [stage isEqualToString:@"captioning"];
     if (![ui.captionSession isEqualToString:session]) {
         ui.captionSession = session;
-        ui.captionDisplay = meeting ? pointerDisplay() : (ui.triggerDisplay ?: pointerDisplay());
+        ui.captionDisplay = (meeting || listening) ? pointerDisplay() : (ui.triggerDisplay ?: pointerDisplay());
     }
     NSScreen *screen = nil;
     for (NSScreen *candidate in NSScreen.screens) {
@@ -610,7 +618,7 @@ void am_ui_caption(void *ptr, const char *sessionID, const char *phase, const ch
     CGFloat height = split ? 2 * captionCardHeight + captionCardGap : captionCardHeight;
     NSRect frame = NSMakeRect(NSMidX(work) - width / 2, NSMinY(work) + 18, width, height);
     if (!NSEqualRects(ui.panel.frame, frame)) [ui.panel setFrame:frame display:NO];
-    NSString *empty = meeting || recording ? @"Listening…" : nil;
+    NSString *empty = meeting || recording || listening ? @"Listening…" : nil;
     if (split && starting) empty = @"Opening audio…";
     else if (split && refining) empty = @"Refining…";
     ui.caption.phase = stage;

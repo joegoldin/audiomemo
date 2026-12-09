@@ -2,6 +2,7 @@ package desktopservice
 
 import (
 	"context"
+	"errors"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -67,6 +68,82 @@ func newTestController(t *testing.T, opts Options) *controller {
 		}
 	})
 	return c
+}
+
+type captionDesktop struct {
+	fakeDesktop
+	previews chan st.Preview
+}
+
+func (d captionDesktop) Caption(p st.Preview) { d.previews <- p }
+
+func TestCaptionsNeverPublishAResult(t *testing.T) {
+	d := captionDesktop{fakeDesktop{deliveries: make(chan string, 1)}, make(chan st.Preview, 2)}
+	emits := make(chan func(st.Preview), 2)
+	lost := make(chan error, 1)
+	c := newTestController(t, Options{
+		Desktop: d,
+		StartCaption: func(ctx context.Context, emit func(st.Preview)) (<-chan error, error) {
+			done := make(chan error, 1)
+			emits <- emit
+			go func() {
+				defer close(done)
+				select {
+				case <-ctx.Done():
+				case err := <-lost:
+					done <- err
+				}
+			}()
+			return done, nil
+		},
+	})
+	uiDone := make(chan struct{})
+	go func() { defer close(uiDone); c.desktopUpdates() }()
+	t.Cleanup(func() { c.cancel(); <-uiDone })
+	c.lastText = "previous dictation"
+	start := do(c, "caption.start")
+	if start.Error != "" || start.Status.Capture != "captioning" || start.ID == "" {
+		t.Fatalf("start: %+v", start)
+	}
+	emit := receive(t, emits)
+	if again := do(c, "caption.start"); again.ID != start.ID || again.Error != "" {
+		t.Fatalf("duplicate start: %+v", again)
+	}
+	emit(st.Preview{Stable: "live words"})
+	if p := receive(t, d.previews); p.Session != start.ID || p.Stable != "live words" {
+		t.Fatal(p)
+	}
+	for _, action := range []string{"dictate.start", "meeting.start", "dictate.stop", "meeting.stop"} {
+		if r := do(c, action); r.Error != string(ErrBusy) {
+			t.Fatalf("%s during captions: %+v", action, r)
+		}
+	}
+	stopped := do(c, "caption.stop")
+	if stopped.Error != "" || stopped.Status.Capture != "idle" || stopped.Status.Job != "" || stopped.Text != "" || stopped.Path != "" {
+		t.Fatalf("stop: %+v", stopped)
+	}
+	if last := do(c, "last.text"); last.Error != "" || last.Text != "previous dictation" || len(d.deliveries) != 0 {
+		t.Fatalf("captions leaked into last result or clipboard: %+v", last)
+	}
+	second := do(c, "caption.start")
+	if second.Error != "" || second.ID == start.ID {
+		t.Fatalf("restart: %+v", second)
+	}
+	emit(st.Preview{Stable: "stale words"})
+	receive(t, emits)(st.Preview{Stable: "fresh words"})
+	if p := receive(t, d.previews); p.Session != second.ID || p.Stable != "fresh words" {
+		t.Fatal(p)
+	}
+	lost <- errors.New("desktop audio stopped")
+	for deadline := time.Now().Add(time.Second); ; time.Sleep(time.Millisecond) {
+		s := do(c, "status").Status
+		if s.Capture == "idle" || time.Now().After(deadline) {
+			if s.Capture != "idle" || s.Warning != "desktop audio stopped" || s.Job != "" {
+				t.Fatalf("after source closed: %+v", s)
+			}
+			break
+		}
+	}
 }
 
 func TestMeetingWaitPinsJobAndDoesNotOwnCapture(t *testing.T) {

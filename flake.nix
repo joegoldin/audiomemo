@@ -22,12 +22,15 @@
           url = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin";
           hash = "sha256-YO1bw90U7qhWST0zQ0m0BXgt3K8AKNS130CINF+6Lv4=";
         };
-        toolPath = pkgs.lib.makeBinPath [
-          pkgs.ffmpeg
-          pkgs.lsof
-          pkgs.whisper-cpp
-          nemo-speech
-        ];
+        toolPath = pkgs.lib.makeBinPath (
+          [
+            pkgs.ffmpeg
+            pkgs.lsof
+            pkgs.whisper-cpp
+            nemo-speech
+          ]
+          ++ pkgs.lib.optional pkgs.stdenv.hostPlatform.isLinux pkgs.pulseaudio
+        );
         # The Nix build namespace can report / as owned by an unmapped UID.
         # Give test processes a private root rather than relaxing socket checks.
         linuxTestRoot = pkgs.writeShellScript "audiomemo-test-root" ''

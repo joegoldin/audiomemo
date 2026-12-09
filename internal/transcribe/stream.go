@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gorilla/websocket"
 	"github.com/joegoldin/audiomemo/internal/config"
@@ -38,6 +39,7 @@ type Streamer struct {
 	language         string
 	managed          bool
 	fallback         bool
+	rolling          bool
 
 	Committed chan string
 	Partial   chan string
@@ -141,6 +143,15 @@ func (s *Streamer) StartMemory(ctx context.Context, pcmReader io.Reader) error {
 	}
 	return s.start(ctx, pcmReader, io.Discard)
 }
+
+// StartCaptions keeps only enough text for the rolling overlay, not a result.
+func (s *Streamer) StartCaptions(ctx context.Context, pcmReader io.Reader) error {
+	s.rolling = true
+	return s.StartMemory(ctx, pcmReader)
+}
+
+func (s *Streamer) Done() <-chan struct{} { return s.done }
+
 func (s *Streamer) start(ctx context.Context, pcmReader io.Reader, dest io.Writer) error {
 	derived, cancel := context.WithCancel(ctx)
 	s.cancel, s.reader, s.writer = cancel, pcmReader, bufio.NewWriter(dest)
@@ -359,6 +370,9 @@ func (s *Streamer) session(ctx context.Context, conn *websocket.Conn, local bool
 				return nil
 			case msg.Type == "conversation.item.input_audio_transcription.delta":
 				partial += msg.Delta
+				if s.rolling {
+					partial = captionTail(partial)
+				}
 				s.partial(partial)
 			case msg.MessageType == "partial_transcript":
 				s.partial(msg.Text)
@@ -416,8 +430,12 @@ func (s *Streamer) commit(text string) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.committed = append(s.committed, text)
 	s.draft = ""
+	if s.rolling {
+		s.committed = []string{captionTail(strings.TrimSpace(strings.Join(s.committed, " ") + " " + text))}
+		return nil
+	}
+	s.committed = append(s.committed, text)
 	if _, err := fmt.Fprintln(s.writer, text); err != nil {
 		return err
 	}
@@ -429,6 +447,18 @@ func (s *Streamer) commit(text string) error {
 	default:
 	}
 	return nil
+}
+
+func captionTail(text string) string {
+	const limit = 2048
+	if len(text) <= limit {
+		return text
+	}
+	i := len(text) - limit
+	for !utf8.RuneStart(text[i]) {
+		i++
+	}
+	return strings.Clone(text[i:])
 }
 
 // Stop gives end-of-recording results a short flush window, then cancels and

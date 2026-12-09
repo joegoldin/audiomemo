@@ -618,9 +618,11 @@ there is no final pass or audio retained for one.
 The final labels identify inputs, not people within an input. A previously
 mixed audio file has no Us/Them provenance to recover.
 
-## Desktop dictation and meetings
+## Desktop dictation, meetings, and live captions
 
-The desktop is optional. `record`, `rect`, `recw`, `scribe`, `transcribe`, their pipes, and `record --stream` do not depend on it. **Quick Scribe** is for ephemeral dictation; standalone **`scribe`** still saves a transcript. **Meetings** intentionally keep the original inputs *and* a listening mix. Neither new mode uses the ordinary CLI's configured cloud fallback.
+The desktop is optional. `record`, `rect`, `recw`, `scribe`, `transcribe`, their pipes, and `record --stream` do not depend on it. **Quick Scribe** is for ephemeral dictation; standalone **`scribe`** still saves a transcript. **Meetings** intentionally keep the original inputs *and* a listening mix. Desktop modes do not use the ordinary CLI's configured cloud fallback.
+
+Right-click the AudioMemo tray icon on Plasma Wayland (or open its macOS menu) and choose **Start Live Captions**. The floating overlay shows the latest speech from desktop playback, not the microphone. Recognition runs locally with NeMo. No audio or transcript is saved or copied to the clipboard. Choose **Stop Live Captions** to close the overlay and discard the text. Stop captions before starting a meeting or Quick Scribe.
 
 Configure the inputs you actually want to record. For example, for a USB mic and speaker monitor already aliased as `mic` and `speakers`:
 

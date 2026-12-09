@@ -28,9 +28,14 @@ in
       (lib.mkIf (cfg.desktop.enable && !mac) {
         systemd.user.services.audiomemo = {
           Unit = {
-            Description = "AudioMemo desktop dictation and meetings";
+            Description = "AudioMemo desktop dictation, meetings and live captions";
             PartOf = [ "graphical-session.target" ];
-            After = [ "graphical-session-pre.target" ];
+            # Plasma can start wants of graphical-session.target before it has
+            # imported WAYLAND_DISPLAY or brought up the tray host.
+            After = [
+              "graphical-session-pre.target"
+              "plasma-plasmashell.service"
+            ];
           };
           Service = {
             ExecStart = "${bin} daemon";

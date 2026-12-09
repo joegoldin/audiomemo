@@ -97,7 +97,9 @@ func (d *Adapter) Caption(p sessiontypes.Preview) {
 	d.wake()
 }
 
-func captionsActive(capture string) bool { return capture == "dictating" || capture == "meeting" }
+func captionsActive(capture string) bool {
+	return capture == "dictating" || capture == "meeting" || capture == "captioning"
+}
 
 func tail(s string) string {
 	if len(s) <= 4096 {
@@ -282,7 +284,7 @@ func (b *bridge) read(r io.Reader, startup *time.Timer) {
 		switch e.Type {
 		case "action":
 			switch e.Action {
-			case "status", "dictate.start", "dictate.stop", "meeting.start", "meeting.stop", "last.copy", "quit":
+			case "status", "dictate.start", "dictate.stop", "meeting.start", "meeting.stop", "caption.start", "caption.stop", "last.copy", "quit":
 				select {
 				case b.menu <- e.Action:
 				default:

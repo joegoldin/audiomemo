@@ -73,6 +73,8 @@ bool captions(const QString &output)
     const auto meeting = caption("meeting", preview, true);
     const auto meetingNoThem = caption("meeting", {{"us", us}}, true);
     const auto singleMeeting = caption("meeting", us, false);
+    const auto live = caption("captioning", us, false);
+    const auto listening = caption("captioning", {}, false);
     if (!output.isEmpty()) {
         const QDir dir(output);
         if (!single.save(dir.filePath("caption-single.png")) || !split.save(dir.filePath("caption-stacked.png")) ||
@@ -81,7 +83,7 @@ bool captions(const QString &output)
     }
     if (split.size() != QSize(560, 218) || opening.size() != split.size() || refined.size() != split.size() ||
         meeting.size() != split.size() || single.size() != QSize(720, 104) ||
-        singleMeeting.size() != single.size() || copied.size() != single.size())
+        singleMeeting.size() != single.size() || live.size() != single.size() || copied.size() != single.size())
         return false;
     const QRect top(0, 0, 560, 104), bottom(0, 114, 560, 104);
     return split.pixelColor(280, 109).alpha() == 0 && opening.pixelColor(280, 109).alpha() == 0 &&
@@ -91,6 +93,7 @@ bool captions(const QString &output)
         split.pixelColor(1, 166).alpha() > 230 && split.pixelColor(558, 166).alpha() > 230 &&
         split.copy(top) == noUs.copy(top) && split.copy(bottom) != noUs.copy(bottom) &&
         split.copy(top) != noThem.copy(top) && split.copy(bottom) == noThem.copy(bottom) &&
+        live.copy(15, 37, 690, 48) != listening.copy(15, 37, 690, 48) &&
         single.pixelColor(360, 52).alpha() > 230 && copied.pixelColor(360, 20).alpha() == 0 &&
         copied.pixelColor(360, 80).alpha() > 230;
 }

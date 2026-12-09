@@ -132,10 +132,11 @@ void paintCaption(QPainter &p, const QRect &box, const QString &phase, const QJs
     p.setRenderHint(QPainter::Antialiasing);
     const bool recording = phase == "recording";
     const bool meeting = phase == "meeting";
+    const bool listening = phase == "captioning";
     const bool starting = phase == "starting";
     const bool refining = phase == "finalizing";
     const bool busy = starting || refining;
-    const bool compact = !recording && !meeting && !busy;
+    const bool compact = !recording && !meeting && !listening && !busy;
     const QColor blue("#a7d4ff"), violet("#d9c4ff");
     if (stackedCaption(phase, split)) {
         const int half = (box.height() - captionCardGap) / 2;
@@ -148,6 +149,7 @@ void paintCaption(QPainter &p, const QRect &box, const QString &phase, const QJs
     }
     QString title = "Quick Scribe";
     if (meeting) title = "Meeting · Live draft";
+    else if (listening) title = "Live captions · Desktop audio";
     else if (starting) title = "Opening audio…";
     else if (refining) title = "Refining transcript…";
     else if (phase == "copied") title = "Copied to clipboard";
@@ -155,6 +157,6 @@ void paintCaption(QPainter &p, const QRect &box, const QString &phase, const QJs
     else if (phase == "failed") title = "No result · Check audiomemo status";
     const auto rect = compact || starting ? box.adjusted(0, box.height() - 44, 0, 0) : box;
     card(p, rect, title, preview, blue, recording, busy, compact || starting,
-         recording || meeting ? QString("Listening…") : QString(), elapsed);
+         recording || meeting || listening ? QString("Listening…") : QString(), elapsed);
 }
 }

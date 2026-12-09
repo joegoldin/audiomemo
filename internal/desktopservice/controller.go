@@ -30,7 +30,9 @@ type Options struct {
 	// StartMeetingPreview takes precedence over StartMeeting when set.
 	StartMeetingPreview func(ctx context.Context, id, device string, preview func(st.Preview)) (st.Meeting, error)
 	StartMeeting        func(ctx context.Context, id, device string) (st.Meeting, error)
-	FinalizeMeeting     func(ctx context.Context, bundle string) (text string, err error)
+	// StartCaption's channel reports completion only after audio and ASR are closed.
+	StartCaption    func(ctx context.Context, preview func(st.Preview)) (<-chan error, error)
+	FinalizeMeeting func(ctx context.Context, bundle string) (text string, err error)
 	// ValidateRetry must restrict paths to the configured meetings root, reject
 	// escapes and verify a closed or recoverable bundle. Return its canonical path.
 	ValidateRetry func(ctx context.Context, bundle string) (canonicalBundle string, err error)
@@ -116,6 +118,7 @@ type capture struct {
 	cancel                                    context.CancelFunc
 	quick                                     st.Quick
 	meeting                                   st.Meeting
+	captionDone                               <-chan error
 }
 
 type job struct {
@@ -213,7 +216,7 @@ func (c *controller) desktopUpdates() {
 			// session, and let Update announce it before dispatching its caption.
 			c.mu.Lock()
 			p := c.preview
-			if p != nil && c.capture != nil && c.capture.id == p.Session && p.Session == status.Session && c.capture.phase == status.Capture && (status.Capture == "dictating" || status.Capture == "meeting") {
+			if p != nil && c.capture != nil && c.capture.id == p.Session && p.Session == status.Session && c.capture.phase == status.Capture && (status.Capture == "dictating" || status.Capture == "meeting" || status.Capture == "captioning") {
 				c.preview = nil
 			} else {
 				p = nil
@@ -231,7 +234,7 @@ func validateRequest(r st.Request) (ErrorCode, string) {
 		return ErrVersion, fmt.Sprintf("server uses protocol version %d", st.Version)
 	}
 	switch r.Action {
-	case "status", "quit", "last.copy", "last.text", "dictate.start", "dictate.stop", "dictate.toggle", "dictate.cancel", "meeting.start", "meeting.stop", "meeting.retry":
+	case "status", "quit", "last.copy", "last.text", "dictate.start", "dictate.stop", "dictate.toggle", "dictate.cancel", "meeting.start", "meeting.stop", "meeting.retry", "caption.start", "caption.stop":
 	default:
 		return ErrRequest, "unknown action"
 	}
@@ -239,7 +242,7 @@ func validateRequest(r st.Request) (ErrorCode, string) {
 		r.Device != "" && r.Action != "meeting.start" && r.Action != "dictate.start" && r.Action != "dictate.toggle" ||
 		r.Both && (r.Device != "" || (r.Action != "dictate.start" && r.Action != "dictate.toggle")) ||
 		r.Bundle != "" && r.Action != "meeting.retry" ||
-		r.Session != "" && r.Action != "meeting.stop" && r.Action != "dictate.stop" && r.Action != "dictate.cancel" {
+		r.Session != "" && r.Action != "meeting.stop" && r.Action != "dictate.stop" && r.Action != "dictate.cancel" && r.Action != "caption.stop" {
 		return ErrRequest, "unexpected fields for this action"
 	}
 	switch r.Print {
@@ -304,6 +307,23 @@ func (c *controller) action(ctx context.Context, r st.Request) (st.Reply, *job) 
 		return c.start("dictating", r.Device, r.Both), nil
 	case "meeting.start":
 		return c.start("meeting", r.Device, false), nil
+	case "caption.start":
+		return c.start("captioning", "", false), nil
+	case "caption.stop":
+		if r.Session != "" && (cap == nil || cap.id != r.Session) {
+			return c.reply("", "", "", ErrNoSession, "caption session is not active"), nil
+		}
+		if cap == nil {
+			return c.reply("", "", "", "", ""), nil
+		}
+		if cap.kind != "captioning" {
+			return c.reply("", "", "", ErrBusy, "another capture is active"), nil
+		}
+		c.stopping(cap, "")
+		cap.cancel()
+		<-cap.captionDone
+		c.clearCapture(cap, "")
+		return c.reply(cap.id, "", "", "", ""), nil
 	case "dictate.toggle":
 		if cap == nil || cap.kind != "dictating" {
 			return c.start("dictating", r.Device, r.Both), nil
@@ -317,7 +337,7 @@ func (c *controller) action(ctx context.Context, r st.Request) (st.Reply, *job) 
 			return c.reply("", "", "", "", ""), nil
 		}
 		if cap.kind != "dictating" {
-			return c.reply("", "", "", ErrBusy, "a meeting is active"), nil
+			return c.reply("", "", "", ErrBusy, "another capture is active"), nil
 		}
 		return c.stopQuick(cap, "")
 	case "dictate.cancel":
@@ -346,11 +366,14 @@ func (c *controller) start(kind, device string, both bool) st.Reply {
 		}
 		return c.reply("", "", "", ErrBusy, "another capture is active or stopping")
 	}
-	if len(c.pending) >= maxJobs {
+	if kind != "captioning" && len(c.pending) >= maxJobs {
 		c.mu.Unlock()
 		return c.reply("", "", "", ErrQueueFull, "wait for background work before starting a capture")
 	}
 	c.mu.Unlock()
+	if kind == "captioning" && (c.opts.Desktop == nil || c.opts.StartCaption == nil) {
+		return c.reply("", "", "", ErrUnavailable, "live captions need a desktop adapter")
+	}
 	if (kind == "meeting" && ((c.opts.StartMeeting == nil && c.opts.StartMeetingPreview == nil) || c.opts.FinalizeMeeting == nil)) || (kind == "dictating" && c.opts.StartQuick == nil) {
 		return c.reply("", "", "", ErrUnavailable, "capture backend is not configured")
 	}
@@ -368,7 +391,10 @@ func (c *controller) start(kind, device string, both bool) st.Reply {
 	defer abortStart()
 	var err error
 	notices := make(chan string, 1)
-	if kind == "meeting" {
+	switch kind {
+	case "captioning":
+		cap.captionDone, err = c.opts.StartCaption(ctx, func(p st.Preview) { c.publish(cap.id, p) })
+	case "meeting":
 		if c.opts.StartMeetingPreview != nil {
 			cap.meeting, err = c.opts.StartMeetingPreview(ctx, cap.id, device, func(p st.Preview) { c.publish(cap.id, p) })
 		} else {
@@ -377,7 +403,7 @@ func (c *controller) start(kind, device string, both bool) st.Reply {
 		if cap.meeting == nil && err == nil {
 			err = errors.New("meeting backend returned no capture")
 		}
-	} else {
+	case "dictating":
 		if c.opts.Desktop != nil {
 			cap.target = c.opts.Desktop.Target()
 		}
@@ -410,6 +436,9 @@ func (c *controller) start(kind, device string, both bool) st.Reply {
 	if observesMeeting {
 		go c.watchMeeting(ctx, cap, lifecycle)
 	}
+	if kind == "captioning" {
+		go c.watchCaption(cap)
+	}
 	if kind == "dictating" {
 		go func() {
 			select {
@@ -428,6 +457,18 @@ func (c *controller) start(kind, device string, both bool) st.Reply {
 		}()
 	}
 	return c.reply(cap.id, "", "", "", "")
+}
+
+func (c *controller) watchCaption(cap *capture) {
+	err := <-cap.captionDone
+	c.actions.Lock()
+	defer c.actions.Unlock()
+	cap.cancel()
+	warning := ""
+	if err != nil {
+		warning = err.Error()
+	}
+	c.clearCapture(cap, warning)
 }
 
 func (c *controller) watchMeeting(ctx context.Context, cap *capture, life MeetingLifecycle) {
@@ -618,7 +659,7 @@ func (c *controller) stopMeeting(cap *capture, r st.Request) (st.Reply, *job) {
 	}
 	if j == nil {
 		if cap != nil && cap.kind != "meeting" {
-			return c.reply("", "", "", ErrBusy, "dictation is active"), nil
+			return c.reply("", "", "", ErrBusy, "another capture is active"), nil
 		}
 		return c.reply("", "", "", ErrNoSession, "no active meeting"), nil
 	}
@@ -864,6 +905,9 @@ func (c *controller) shutdown() error {
 				_, err = cap.meeting.Stop(ctx)
 				cancel()
 				cap.cancel()
+			} else if cap.captionDone != nil {
+				cap.cancel()
+				<-cap.captionDone
 			} else if cap.phase != "stopping" {
 				cap.cancel()
 				cap.quick.Cancel()

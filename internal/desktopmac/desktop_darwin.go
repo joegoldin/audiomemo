@@ -213,9 +213,9 @@ func renderMenu(ui unsafe.Pointer, m menuState) {
 	defer C.free(unsafe.Pointer(warning))
 	action := func(name string) C.int {
 		switch name {
-		case "dictate.start", "meeting.start":
+		case "dictate.start", "meeting.start", "caption.start":
 			return 1
-		case "dictate.stop", "meeting.stop":
+		case "dictate.stop", "meeting.stop", "caption.stop":
 			return 2
 		default:
 			return 0
@@ -228,7 +228,7 @@ func renderMenu(ui unsafe.Pointer, m menuState) {
 	case trayRefining:
 		icon = C.AMTrayRefining
 	}
-	C.am_ui_render(ui, title, status, warning, action(m.dictate), action(m.meeting), boolInt(m.cancel), icon)
+	C.am_ui_render(ui, title, status, warning, action(m.dictate), action(m.meeting), action(m.caption), boolInt(m.cancel), icon)
 }
 
 func renderCaption(ui unsafe.Pointer, p st.Preview, phase string) {
@@ -296,12 +296,16 @@ func amGoAction(handle C.uintptr_t, action C.int, device *C.char) C.int {
 		}
 	case C.AMStopMeeting:
 		r.Action = "meeting.stop"
+	case C.AMStartCaption:
+		r.Action = "caption.start"
+	case C.AMStopCaption:
+		r.Action = "caption.stop"
 	case C.AMCopyLast:
 		r.Action = "last.copy"
 	default:
 		return 0
 	}
-	if r.Action == "dictate.stop" || r.Action == "dictate.cancel" || r.Action == "meeting.stop" {
+	if r.Action == "dictate.stop" || r.Action == "dictate.cancel" || r.Action == "meeting.stop" || r.Action == "caption.stop" {
 		u.desktop.mu.Lock()
 		r.Session = u.desktop.state.status.Session
 		u.desktop.mu.Unlock()

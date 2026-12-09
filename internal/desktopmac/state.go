@@ -100,10 +100,10 @@ func (s *viewState) caption(p st.Preview) {
 }
 
 func (s viewState) overlay(now time.Time) (st.Preview, string) {
-	if s.status.Capture == "meeting" {
+	if s.status.Capture == "meeting" || s.status.Capture == "captioning" {
 		p := s.preview
 		p.Session = s.status.Session
-		return p, "meeting"
+		return p, s.status.Capture
 	}
 	state, id := s.status.QuickState, s.status.QuickSession
 	switch state {
@@ -123,7 +123,7 @@ func (s viewState) overlay(now time.Time) (st.Preview, string) {
 }
 
 func hasCaption(capture string) bool {
-	return capture == "dictating" || capture == "meeting"
+	return capture == "dictating" || capture == "meeting" || capture == "captioning"
 }
 
 type trayIcon int
@@ -136,7 +136,7 @@ const (
 
 func (s viewState) trayIcon() trayIcon {
 	switch {
-	case s.status.Capture == "dictating" || s.status.Capture == "meeting":
+	case hasCaption(s.status.Capture):
 		return trayRecording
 	case s.status.QuickState == "finalizing":
 		return trayRefining
@@ -152,6 +152,7 @@ type menuState struct {
 	warning string
 	dictate string
 	meeting string
+	caption string
 	cancel  bool
 }
 
@@ -173,12 +174,14 @@ func (s viewState) render(now time.Time) menuState {
 				v.status += " · Live draft"
 			}
 		}
+	case "captioning":
+		v.title, v.status, v.caption = "Live captions", "Listening to desktop audio", "caption.stop"
 	case "starting":
 		v.status = "Opening audio sources…"
 	case "stopping":
 		v.status = "Closing audio sources…"
 	case "", "idle":
-		v.dictate, v.meeting = "dictate.start", "meeting.start"
+		v.dictate, v.meeting, v.caption = "dictate.start", "meeting.start", "caption.start"
 	default:
 		v.status = "Capture unavailable"
 	}

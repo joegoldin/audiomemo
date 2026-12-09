@@ -59,6 +59,26 @@ func TestMenuUsesCaptureNotBackgroundJob(t *testing.T) {
 	}
 }
 
+func TestLiveCaptionOverlayAndMenu(t *testing.T) {
+	var s viewState
+	now := time.Now()
+	if v := s.render(now); v.caption != "caption.start" {
+		t.Fatal(v)
+	}
+	s.update(st.Status{Capture: "captioning", Session: "live", QuickState: "finalizing", QuickSession: "old"})
+	if v := s.render(now); v.caption != "caption.stop" || v.dictate != "" || v.meeting != "" {
+		t.Fatal(v)
+	}
+	s.caption(st.Preview{Session: "live", Stable: "live words"})
+	if p, phase := s.overlay(now); p.Session != "live" || p.Stable != "live words" || phase != "captioning" {
+		t.Fatal(p, phase)
+	}
+	s.update(st.Status{Capture: "idle"})
+	if p, phase := s.overlay(now); p != (st.Preview{}) || phase != "" {
+		t.Fatal(p, phase)
+	}
+}
+
 func TestPasteFallbackSaysWhatWasActuallyCopied(t *testing.T) {
 	for _, tc := range []struct {
 		result deliveryResult

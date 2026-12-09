@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gorilla/websocket"
 )
@@ -44,6 +45,26 @@ func waitErr(ch <-chan error, d time.Duration) (error, bool) {
 		return e, ok
 	case <-time.After(d):
 		return nil, false
+	}
+}
+
+func TestRollingCaptionBoundsTranscript(t *testing.T) {
+	s := NewStreamer("", false)
+	s.rolling = true
+	for range 50 {
+		if err := s.commit(strings.Repeat("世", 800)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.commit("latest words"); err != nil {
+		t.Fatal(err)
+	}
+	view := s.Caption(0)
+	if len(view.Stable) > 2048 || !utf8.ValidString(view.Stable) || !strings.HasSuffix(view.Stable, "latest words") {
+		t.Fatalf("bad caption tail: %q", view.Stable)
+	}
+	if len(s.committed) != 1 || len(s.Committed) != 0 {
+		t.Fatal("rolling captions retained committed segments outside the caption tail")
 	}
 }
 

@@ -82,6 +82,11 @@ func TestDesktopBridge(t *testing.T) {
 	d.Update(sessiontypes.Status{Capture: "stopping", Session: "meeting-01"})
 	d.Caption(sessiontypes.Preview{Session: "meeting-01", Stable: "late draft"})
 	waitAction("status")
+	d.Update(sessiontypes.Status{Capture: "idle"})
+	waitAction("caption.start")
+	d.Update(sessiontypes.Status{Capture: "captioning", Session: "live"})
+	d.Caption(sessiontypes.Preview{Session: "live", Stable: "live words"})
+	waitAction("caption.stop")
 	cancel()
 	if err := <-done; err != nil {
 		t.Fatal(err)
@@ -142,6 +147,16 @@ func TestFakeHelper(t *testing.T) {
 					os.Exit(6)
 				}
 				actOnce("meeting.stop")
+			case "idle":
+				actOnce("caption.start")
+			case "captioning":
+				if m.Preview.Session == "" {
+					continue
+				}
+				if m.Preview.Session != "live" || m.Preview.Stable != "live words" {
+					os.Exit(7)
+				}
+				actOnce("caption.stop")
 			case "stopping":
 				if m.Preview.Session != "" {
 					os.Exit(4)

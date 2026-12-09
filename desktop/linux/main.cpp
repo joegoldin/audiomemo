@@ -204,6 +204,15 @@ public:
             meetingStop_ = action(menu, "Stop meeting", "meeting.stop");
             dictateStart_ = action(menu, "Start Quick Scribe", "dictate.start", true);
             dictateStop_ = action(menu, "Stop Quick Scribe", "dictate.stop");
+            liveCaptions_ = menu->addAction("Start Live Captions");
+            connect(liveCaptions_, &QAction::triggered, this, [this] {
+                if (!unlocked())
+                    return;
+                if (capture_ == "captioning")
+                    send({{"type", "action"}, {"action", "caption.stop"}});
+                else if (tray_ && previewAvailable() && capture_ == "idle")
+                    send({{"type", "action"}, {"action", "caption.start"}});
+            });
             copy_ = action(menu, "Copy last result", "last.copy");
             menu->addSeparator();
             quit_ = action(menu, "Quit", "quit");
@@ -268,6 +277,7 @@ private:
     bool unlocked() const { return lockedKnown_ && !locked_; }
     bool previewAvailable() const { return plugin_ && protocol_.layerShell(); }
     bool dictating() const { return capture_ == "dictating"; }
+    bool usesCaptureSession() const { return capture_ == "meeting" || capture_ == "captioning"; }
 
     void capabilities()
     {
@@ -364,8 +374,10 @@ private:
     void refresh()
     {
         const bool recording = dictating() || capture_ == "meeting";
-        const QString phase = capture_ == "meeting" ? QString("meeting") : quickState_;
-        const QString id = capture_ == "meeting" ? session_ : quickSession_;
+        const bool listening = capture_ == "captioning";
+        const QString phase = usesCaptureSession() ? capture_ : quickState_;
+        const QString id = usesCaptureSession() ? session_ : quickSession_;
+        const bool split = !usesCaptureSession() && quickSplit_;
         if (id != overlaySession_) {
             caption_.reset();
             overlaySession_ = id;
@@ -375,29 +387,31 @@ private:
             outcomeClock_.start();
         }
         const bool terminal = phase == "copied" || phase == "ready" || phase == "failed";
-        const bool visible = phase == "starting" || phase == "recording" || phase == "meeting" || phase == "finalizing"
+        const bool visible = listening || phase == "starting" || phase == "recording" || phase == "meeting" || phase == "finalizing"
             || (terminal && outcomeClock_.elapsed() < 4200);
         if (visible && lockedKnown_ && locked_)
             shown_ = id;
         if (!unlocked() || id.isEmpty() || !visible || !previewAvailable()) {
             caption_.reset();
-        } else if (!caption_ && shown_ != id) {
+        } else if (!caption_ && (listening || shown_ != id)) {
             shown_ = id;
             caption_ = std::make_unique<Caption>();
-            caption_->updateCaption(phase, preview_, capture_ != "meeting" && quickSplit_);
+            caption_->updateCaption(phase, preview_, split);
             caption_->show();
         } else if (caption_) {
-            caption_->updateCaption(phase, preview_, capture_ != "meeting" && quickSplit_);
+            caption_->updateCaption(phase, preview_, split);
         }
         if (!item_)
             return;
-        updateTrayIcon(recording ? TrayIcon::Recording
+        updateTrayIcon((recording || listening) ? TrayIcon::Recording
             : (quickState_ == "finalizing") ? TrayIcon::Refining : TrayIcon::Idle);
         QString title = "Idle";
         if (dictating())
             title = "Quick Scribe" + elapsed(started_);
         else if (capture_ == "meeting")
             title = "Recording meeting" + elapsed(started_);
+        else if (listening)
+            title = "Live captions · Desktop audio";
         else if (capture_ == "starting")
             title = "Waiting for audio";
         else if (capture_ == "stopping")
@@ -423,6 +437,8 @@ private:
         dictateStart_->setEnabled(meetingStart_->isEnabled());
         meetingStop_->setEnabled(unlocked() && capture_ == "meeting");
         dictateStop_->setEnabled(unlocked() && dictating());
+        liveCaptions_->setText(listening ? "Stop Live Captions" : "Start Live Captions");
+        liveCaptions_->setEnabled(unlocked() && (listening || (tray_ && previewAvailable() && capture_ == "idle")));
         copy_->setEnabled(unlocked() && protocol_.canCopy());
         quit_->setEnabled(unlocked());
     }
@@ -471,7 +487,7 @@ private:
             warning_ = state.value("warning").toBool();
             quickSplit_ = state.value("quick_split").toBool();
             const auto p = m.value("preview").toObject();
-            const auto id = capture_ == "meeting" ? session_ : quickSession_;
+            const auto id = usesCaptureSession() ? session_ : quickSession_;
             preview_ = !id.isEmpty() && p.value("session").toString() == id ? p : QJsonObject{};
             refresh();
         } else if (type == "copy") {
@@ -533,6 +549,7 @@ private:
     QAction *meetingStop_ = nullptr;
     QAction *dictateStart_ = nullptr;
     QAction *dictateStop_ = nullptr;
+    QAction *liveCaptions_ = nullptr;
     QAction *copy_ = nullptr;
     QAction *quit_ = nullptr;
     QTimer tick_;

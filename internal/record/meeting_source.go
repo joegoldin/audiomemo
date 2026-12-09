@@ -4,9 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
+	"runtime"
+	"strings"
 	"sync"
+	"time"
 
 	"github.com/joegoldin/audiomemo/internal/meetingcapture"
 	"github.com/joegoldin/audiomemo/internal/sessiontypes"
@@ -16,19 +20,46 @@ import (
 // devices are normalized to 48 kHz stereo PCM, and the native macOS tap keeps
 // its rate and channel count (converting float samples to signed 16-bit PCM).
 func OpenMeetingSource(ctx context.Context, s sessiontypes.Source) (meetingcapture.Stream, error) {
+	return openPCMSource(ctx, s.Device, 48000, 2, true)
+}
+
+// OpenCaptionSource captures only desktop playback, directly to a 16 kHz mono pipe.
+func OpenCaptionSource(ctx context.Context) (io.ReadCloser, error) {
+	device := SystemAudioDevice
+	if runtime.GOOS != "darwin" {
+		// Resolve the real sink rather than letting Pulse's monitor alias fall
+		// back to the default microphone on some PipeWire releases.
+		lookup, cancel := context.WithTimeout(ctx, 4*time.Second)
+		defer cancel()
+		out, err := exec.CommandContext(lookup, "pactl", "get-default-sink").Output()
+		if err != nil {
+			return nil, fmt.Errorf("find default audio output: %w", err)
+		}
+		sink := strings.TrimSpace(string(out))
+		if sink == "" {
+			return nil, errors.New("no default audio output")
+		}
+		device = sink + ".monitor"
+	}
+	stream, err := openPCMSource(ctx, device, 16000, 1, false)
+	return stream.PCM, err
+}
+
+func openPCMSource(ctx context.Context, device string, rate, channels int, nativeTapFormat bool) (meetingcapture.Stream, error) {
 	opts := RecordOpts{}
-	rate, channels := 48000, 2
 	var tap *systemAudioCapture
-	if s.Device == SystemAudioDevice {
+	if device == SystemAudioDevice {
 		var err error
 		tap, err = startSystemAudio()
 		if err != nil {
 			return meetingcapture.Stream{}, err
 		}
-		rate, channels = tap.sampleRate, tap.channels
-		opts.tapSampleRate, opts.tapChannels = rate, channels
+		opts.tapSampleRate, opts.tapChannels = tap.sampleRate, tap.channels
+		if nativeTapFormat {
+			rate, channels = tap.sampleRate, tap.channels
+		}
 	}
-	input := ffmpegInputArgs(s.Device, opts)
+	input := ffmpegInputArgs(device, opts)
 	if tap == nil && InputFormat() == "pulse" {
 		// The default Pulse fragment can be longer than the alignment budget.
 		// Ask for 10 ms at the device format used by the Pulse demuxer.
@@ -59,7 +90,7 @@ func openMeetingFFmpeg(ctx context.Context, input []string, rate, channels int, 
 		cancel()
 		w.Close()
 		r.Close()
-		return meetingcapture.Stream{}, fmt.Errorf("start meeting FFmpeg: %w", err)
+		return meetingcapture.Stream{}, fmt.Errorf("start audio capture FFmpeg: %w", err)
 	}
 	w.Close()
 	done := make(chan struct{})
