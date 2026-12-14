@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,7 +18,7 @@ import (
 
 func TestLocalLiveProtocol(t *testing.T) {
 	audio := make(chan []byte, 1)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := fixtureServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/audio/transcriptions/realtime" || r.Header.Get("Authorization") != "Bearer test-local-token" {
 			t.Errorf("incorrect local endpoint/auth")
 			return
@@ -68,7 +67,7 @@ func TestLocalLiveProtocol(t *testing.T) {
 			return
 		}
 	}))
-	defer server.Close()
+
 	cfg := config.Default()
 	s, err := NewLiveStreamer(cfg, "")
 	if err != nil {
@@ -76,7 +75,7 @@ func TestLocalLiveProtocol(t *testing.T) {
 	}
 	var cleaned atomic.Bool
 	s.startLocal = func(context.Context, config.NemoConfig) (string, nemoAuth, func(), error) {
-		return "ws://" + server.Listener.Addr().String() + "/v1/audio/transcriptions/realtime", nemoAuth{key: "test-local-token"}, func() { cleaned.Store(true) }, nil
+		return "ws" + strings.TrimPrefix(server.URL, "http") + "/v1/audio/transcriptions/realtime", nemoAuth{key: "test-local-token", dial: server.dial}, func() { cleaned.Store(true) }, nil
 	}
 	file := filepath.Join(t.TempDir(), "preview.txt")
 	if err := s.Start(t.Context(), strings.NewReader("pcm-data"), file); err != nil {
@@ -113,7 +112,7 @@ func TestLiveLocalFailureFallsBackToCloud(t *testing.T) {
 	for _, midstream := range []bool{false, true} {
 		t.Run(map[bool]string{false: "startup", true: "midstream"}[midstream], func(t *testing.T) {
 			var cloudCalls atomic.Int32
-			cloud := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			cloud := fixtureServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				cloudCalls.Add(1)
 				if r.URL.Query().Get("model_id") != "scribe_v2_realtime" {
 					t.Errorf("wrong realtime model")
@@ -133,8 +132,8 @@ func TestLiveLocalFailureFallsBackToCloud(t *testing.T) {
 					}
 				}
 			}))
-			defer cloud.Close()
-			local := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+
+			local := fixtureServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				conn, err := wsUpgrader.Upgrade(w, r, nil)
 				if err != nil {
 					return
@@ -142,16 +141,16 @@ func TestLiveLocalFailureFallsBackToCloud(t *testing.T) {
 				defer conn.Close()
 				conn.WriteJSON(map[string]any{"type": "error", "error": map[string]string{"message": "inference failed"}})
 			}))
-			defer local.Close()
+
 			cfg := config.Default()
 			cfg.Transcribe.ElevenLabs.APIKey = "test"
 			s, _ := NewLiveStreamer(cfg, "")
-			s.baseURL = "ws://" + cloud.Listener.Addr().String()
+			useCloudFixture(s, cloud)
 			s.startLocal = func(context.Context, config.NemoConfig) (string, nemoAuth, func(), error) {
 				if !midstream {
 					return "", nemoAuth{}, nil, errors.New("missing model")
 				}
-				return "ws://" + local.Listener.Addr().String(), nemoAuth{key: "key"}, func() {}, nil
+				return "ws" + strings.TrimPrefix(local.URL, "http"), nemoAuth{key: "key", dial: local.dial}, func() {}, nil
 			}
 			if err := s.Start(t.Context(), strings.NewReader("pcm-data"), filepath.Join(t.TempDir(), "preview")); err != nil {
 				t.Fatal(err)

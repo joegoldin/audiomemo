@@ -15,6 +15,7 @@ import (
 )
 
 type ElevenLabs struct {
+	client       *http.Client
 	apiKey       string
 	defaultModel string
 	baseURL      string
@@ -28,6 +29,7 @@ type ElevenLabs struct {
 
 func NewElevenLabs(apiKey, defaultModel string, storeInCloud bool) *ElevenLabs {
 	return &ElevenLabs{
+		client:           http.DefaultClient,
 		apiKey:           apiKey,
 		defaultModel:     defaultModel,
 		baseURL:          "https://api.elevenlabs.io",
@@ -71,7 +73,7 @@ func (e *ElevenLabs) TranscribeReader(ctx context.Context, audio io.Reader, file
 	req.Header.Set("xi-api-key", e.apiKey)
 	req.Header.Set("Content-Type", contentType)
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := e.client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("elevenlabs request failed: %w", err)
 	}
@@ -288,7 +290,7 @@ func (e *ElevenLabs) deleteTranscript(ctx context.Context, transcriptionID strin
 		}
 		req.Header.Set("xi-api-key", e.apiKey)
 
-		resp, err := http.DefaultClient.Do(req)
+		resp, err := e.client.Do(req)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "Warning: failed to delete ElevenLabs transcript %s: %v\n", transcriptionID, err)
 			return

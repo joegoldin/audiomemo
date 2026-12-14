@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,10 +21,10 @@ var wsUpgrader = websocket.Upgrader{
 	CheckOrigin: func(r *http.Request) bool { return true },
 }
 
-// newTestStreamer returns a Streamer pointing at the given httptest server.
-func newTestStreamer(server *httptest.Server) *Streamer {
+// newTestStreamer returns a Streamer pointing at the given HTTP fixture.
+func newTestStreamer(server *httpFixture) *Streamer {
 	s := NewStreamer("test-key", false)
-	s.baseURL = "ws://" + server.Listener.Addr().String()
+	useCloudFixture(s, server)
 	return s
 }
 
@@ -71,7 +70,7 @@ func TestRollingCaptionBoundsTranscript(t *testing.T) {
 // TestStreamerSessionStarted verifies that receiving a session_started message
 // produces no error and Start returns nil.
 func TestStreamerSessionStarted(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := fixtureServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := wsUpgrader.Upgrade(w, r, nil)
 		if err != nil {
 			t.Errorf("upgrade failed: %v", err)
@@ -85,7 +84,6 @@ func TestStreamerSessionStarted(t *testing.T) {
 		// Keep the connection alive briefly
 		time.Sleep(100 * time.Millisecond)
 	}))
-	defer server.Close()
 
 	s := newTestStreamer(server)
 	tmpFile := filepath.Join(t.TempDir(), "transcript.txt")
@@ -114,7 +112,7 @@ func TestStreamerSendsAudioChunks(t *testing.T) {
 
 	received := make(chan audioChunkMsg, 10)
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := fixtureServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := wsUpgrader.Upgrade(w, r, nil)
 		if err != nil {
 			t.Errorf("upgrade failed: %v", err)
@@ -133,7 +131,6 @@ func TestStreamerSendsAudioChunks(t *testing.T) {
 			}
 		}
 	}))
-	defer server.Close()
 
 	s := newTestStreamer(server)
 	tmpFile := filepath.Join(t.TempDir(), "transcript.txt")
@@ -182,7 +179,7 @@ done:
 // TestStreamerCommittedTranscript verifies committed_transcript messages arrive on Committed
 // and are written to the transcript file.
 func TestStreamerCommittedTranscript(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := fixtureServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := wsUpgrader.Upgrade(w, r, nil)
 		if err != nil {
 			t.Errorf("upgrade failed: %v", err)
@@ -197,7 +194,6 @@ func TestStreamerCommittedTranscript(t *testing.T) {
 		conn.WriteMessage(websocket.TextMessage, msg)
 		time.Sleep(200 * time.Millisecond)
 	}))
-	defer server.Close()
 
 	s := newTestStreamer(server)
 	tmpFile := filepath.Join(t.TempDir(), "transcript.txt")
@@ -233,7 +229,7 @@ func TestStreamerCommittedTranscript(t *testing.T) {
 
 // TestStreamerPartialTranscript verifies partial_transcript messages arrive on Partial channel.
 func TestStreamerPartialTranscript(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := fixtureServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := wsUpgrader.Upgrade(w, r, nil)
 		if err != nil {
 			t.Errorf("upgrade failed: %v", err)
@@ -248,7 +244,6 @@ func TestStreamerPartialTranscript(t *testing.T) {
 		conn.WriteMessage(websocket.TextMessage, msg)
 		time.Sleep(200 * time.Millisecond)
 	}))
-	defer server.Close()
 
 	s := newTestStreamer(server)
 	tmpFile := filepath.Join(t.TempDir(), "transcript.txt")
@@ -276,7 +271,7 @@ func TestStreamerIncrementalFileWrite(t *testing.T) {
 	segments := []string{"First segment.", "Second segment.", "Third segment."}
 	sendNext := make(chan struct{}, len(segments))
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := fixtureServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := wsUpgrader.Upgrade(w, r, nil)
 		if err != nil {
 			t.Errorf("upgrade failed: %v", err)
@@ -294,7 +289,6 @@ func TestStreamerIncrementalFileWrite(t *testing.T) {
 		}
 		time.Sleep(200 * time.Millisecond)
 	}))
-	defer server.Close()
 
 	s := newTestStreamer(server)
 	tmpFile := filepath.Join(t.TempDir(), "transcript.txt")
@@ -331,7 +325,7 @@ func TestStreamerIncrementalFileWrite(t *testing.T) {
 
 // TestStreamerStop verifies that Stop() completes cleanly with no panics and closes channels.
 func TestStreamerStop(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := fixtureServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := wsUpgrader.Upgrade(w, r, nil)
 		if err != nil {
 			return
@@ -345,7 +339,6 @@ func TestStreamerStop(t *testing.T) {
 			}
 		}
 	}))
-	defer server.Close()
 
 	s := newTestStreamer(server)
 	tmpFile := filepath.Join(t.TempDir(), "transcript.txt")
@@ -377,7 +370,7 @@ func TestStreamerStop(t *testing.T) {
 func TestStreamerErrorHandling(t *testing.T) {
 	for _, errType := range []string{"auth_error", "quota_exceeded", "unaccepted_terms", "input_error", "chunk_size_exceeded"} {
 		t.Run(errType, func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := fixtureServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				conn, err := wsUpgrader.Upgrade(w, r, nil)
 				if err != nil {
 					t.Errorf("upgrade failed: %v", err)
@@ -392,7 +385,6 @@ func TestStreamerErrorHandling(t *testing.T) {
 				conn.WriteMessage(websocket.TextMessage, msg)
 				time.Sleep(200 * time.Millisecond)
 			}))
-			defer server.Close()
 
 			s := newTestStreamer(server)
 			tmpFile := filepath.Join(t.TempDir(), "transcript.txt")
@@ -426,7 +418,7 @@ func TestStreamerErrorHandling(t *testing.T) {
 // realtime model_id, not whatever batch model the user has configured.
 func TestStreamerUsesRealtimeModel(t *testing.T) {
 	got := make(chan string, 1)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := fixtureServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		select {
 		case got <- r.URL.RawQuery:
 		default:
@@ -438,7 +430,6 @@ func TestStreamerUsesRealtimeModel(t *testing.T) {
 		defer conn.Close()
 		time.Sleep(50 * time.Millisecond)
 	}))
-	defer server.Close()
 
 	s := newTestStreamer(server)
 	tmpFile := filepath.Join(t.TempDir(), "transcript.txt")
@@ -464,7 +455,7 @@ func TestStreamerUsesRealtimeModel(t *testing.T) {
 // keep flowing past the session_time_limit_exceeded boundary (~1h).
 func TestStreamerReconnectsAfterDisconnect(t *testing.T) {
 	var requestCount int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := fixtureServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c := atomic.AddInt32(&requestCount, 1)
 		conn, err := wsUpgrader.Upgrade(w, r, nil)
 		if err != nil {
@@ -482,7 +473,6 @@ func TestStreamerReconnectsAfterDisconnect(t *testing.T) {
 		conn.WriteMessage(websocket.TextMessage, msg)
 		time.Sleep(2 * time.Second)
 	}))
-	defer server.Close()
 
 	s := newTestStreamer(server)
 	s.reconnectBackoff = 10 * time.Millisecond
@@ -511,7 +501,7 @@ func TestStreamerReconnectsAfterDisconnect(t *testing.T) {
 // not surface as a fatal error.
 func TestStreamerReconnectsOnSessionTimeLimit(t *testing.T) {
 	var requestCount int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := fixtureServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c := atomic.AddInt32(&requestCount, 1)
 		conn, err := wsUpgrader.Upgrade(w, r, nil)
 		if err != nil {
@@ -532,7 +522,6 @@ func TestStreamerReconnectsOnSessionTimeLimit(t *testing.T) {
 		conn.WriteMessage(websocket.TextMessage, msg)
 		time.Sleep(2 * time.Second)
 	}))
-	defer server.Close()
 
 	s := newTestStreamer(server)
 	s.reconnectBackoff = 10 * time.Millisecond
@@ -562,7 +551,7 @@ func TestStreamerReconnectsOnSessionTimeLimit(t *testing.T) {
 // surface immediately and the streamer doesn't keep retrying.
 func TestStreamerNoReconnectOnAuthError(t *testing.T) {
 	var requestCount int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := fixtureServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		atomic.AddInt32(&requestCount, 1)
 		conn, err := wsUpgrader.Upgrade(w, r, nil)
 		if err != nil {
@@ -576,7 +565,6 @@ func TestStreamerNoReconnectOnAuthError(t *testing.T) {
 		conn.WriteMessage(websocket.TextMessage, msg)
 		time.Sleep(50 * time.Millisecond)
 	}))
-	defer server.Close()
 
 	s := newTestStreamer(server)
 	s.reconnectBackoff = 10 * time.Millisecond
@@ -611,7 +599,7 @@ func TestStreamerNoReconnectOnAuthError(t *testing.T) {
 func TestStreamerDrainsPipeAfterSendFailure(t *testing.T) {
 	connected := make(chan struct{})
 	var first sync.Once
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := fixtureServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := wsUpgrader.Upgrade(w, r, nil)
 		if err != nil {
 			return
@@ -620,7 +608,6 @@ func TestStreamerDrainsPipeAfterSendFailure(t *testing.T) {
 		// Close immediately so the next client write fails.
 		conn.Close()
 	}))
-	defer server.Close()
 
 	s := newTestStreamer(server)
 	tmpFile := filepath.Join(t.TempDir(), "transcript.txt")
@@ -655,4 +642,10 @@ func TestStreamerDrainsPipeAfterSendFailure(t *testing.T) {
 		t.Fatal("sendLoop did not drain pipe after WS failure; ffmpeg would block here")
 	}
 	pw.Close()
+}
+
+func useCloudFixture(s *Streamer, server *httpFixture) {
+	s.baseURL = "ws" + strings.TrimPrefix(server.URL, "http")
+	s.cloudDialer.Proxy = nil
+	s.cloudDialer.NetDialContext = server.dial
 }

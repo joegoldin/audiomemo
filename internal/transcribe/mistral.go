@@ -13,6 +13,7 @@ import (
 )
 
 type Mistral struct {
+	client       *http.Client
 	apiKey       string
 	defaultModel string
 	baseURL      string
@@ -20,6 +21,7 @@ type Mistral struct {
 
 func NewMistral(apiKey, defaultModel string) *Mistral {
 	return &Mistral{
+		client:       http.DefaultClient,
 		apiKey:       apiKey,
 		defaultModel: defaultModel,
 		baseURL:      "https://api.mistral.ai",
@@ -50,7 +52,7 @@ func (m *Mistral) Transcribe(ctx context.Context, audioPath string, opts Transcr
 	req.Header.Set("Authorization", "Bearer "+m.apiKey)
 	req.Header.Set("Content-Type", contentType)
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := m.client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("mistral request failed: %w", err)
 	}

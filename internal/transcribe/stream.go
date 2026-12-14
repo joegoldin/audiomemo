@@ -63,13 +63,15 @@ type Streamer struct {
 	previewCommits []TimedPreviewText
 	previewDraft   TimedPreviewText
 
+	cloudDialer websocket.Dialer
 	// Tests can substitute the managed process without loading models.
 	startLocal func(context.Context, config.NemoConfig) (string, nemoAuth, func(), error)
 }
 
 func NewStreamer(apiKey string, storeInCloud bool) *Streamer {
 	return &Streamer{
-		apiKey: apiKey, storeInCloud: storeInCloud,
+		cloudDialer: websocket.Dialer{HandshakeTimeout: 10 * time.Second, Proxy: http.ProxyFromEnvironment},
+		apiKey:      apiKey, storeInCloud: storeInCloud,
 		reconnectBackoff: defaultReconnectBackoff, backend: RealtimeBackendName,
 		baseURL:   "wss://api.elevenlabs.io",
 		Committed: make(chan string, 64), Partial: make(chan string, 16),
@@ -264,8 +266,7 @@ func (s *Streamer) dialCloud(ctx context.Context) (*websocket.Conn, error) {
 	}
 	query.Set("enable_logging", strconv.FormatBool(s.storeInCloud))
 	headers := http.Header{"xi-api-key": []string{s.apiKey}}
-	dialer := websocket.Dialer{HandshakeTimeout: 10 * time.Second, Proxy: http.ProxyFromEnvironment}
-	conn, response, err := dialer.DialContext(ctx, s.baseURL+"/v1/speech-to-text/realtime?"+query.Encode(), headers)
+	conn, response, err := s.cloudDialer.DialContext(ctx, s.baseURL+"/v1/speech-to-text/realtime?"+query.Encode(), headers)
 	if response != nil {
 		response.Body.Close()
 	}

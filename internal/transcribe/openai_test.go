@@ -3,7 +3,6 @@ package transcribe
 import (
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -49,7 +48,7 @@ func TestOpenAIParseVerboseResponse(t *testing.T) {
 }
 
 func TestOpenAIRoundTrip(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := fixtureServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
 			t.Errorf("bad auth header: %s", r.Header.Get("Authorization"))
 		}
@@ -63,10 +62,9 @@ func TestOpenAIRoundTrip(t *testing.T) {
 			"duration": 1.0,
 		})
 	}))
-	defer server.Close()
 
 	o := NewOpenAI("test-key", "gpt-4o-transcribe")
-	o.baseURL = server.URL
+	o.baseURL, o.client = server.URL, server.client
 
 	tmp := filepath.Join(t.TempDir(), "test.ogg")
 	os.WriteFile(tmp, []byte("fake"), 0644)

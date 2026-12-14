@@ -11,6 +11,7 @@ import (
 )
 
 type Deepgram struct {
+	client       *http.Client
 	apiKey       string
 	defaultModel string
 	baseURL      string
@@ -18,6 +19,7 @@ type Deepgram struct {
 
 func NewDeepgram(apiKey, defaultModel string) *Deepgram {
 	return &Deepgram{
+		client:       http.DefaultClient,
 		apiKey:       apiKey,
 		defaultModel: defaultModel,
 		baseURL:      "https://api.deepgram.com",
@@ -51,7 +53,7 @@ func (d *Deepgram) Transcribe(ctx context.Context, audioPath string, opts Transc
 	req.Header.Set("Authorization", "Token "+d.apiKey)
 	req.Header.Set("Content-Type", "application/octet-stream")
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := d.client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("deepgram request failed: %w", err)
 	}

@@ -3,7 +3,6 @@ package transcribe
 import (
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -88,7 +87,7 @@ func TestDeepgramBuildQueryParamsDisabled(t *testing.T) {
 }
 
 func TestDeepgramRoundTrip(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := fixtureServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Token test-key" {
 			t.Errorf("bad auth header: %s", r.Header.Get("Authorization"))
 		}
@@ -103,10 +102,9 @@ func TestDeepgramRoundTrip(t *testing.T) {
 			},
 		})
 	}))
-	defer server.Close()
 
 	d := NewDeepgram("test-key", "nova-3")
-	d.baseURL = server.URL
+	d.baseURL, d.client = server.URL, server.client
 
 	// Create a temp audio file
 	tmp := filepath.Join(t.TempDir(), "test.ogg")

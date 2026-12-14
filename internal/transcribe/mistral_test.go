@@ -3,7 +3,6 @@ package transcribe
 import (
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -49,7 +48,7 @@ func TestMistralParseResponse(t *testing.T) {
 }
 
 func TestMistralRoundTrip(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := fixtureServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
 			t.Errorf("bad auth header: %s", r.Header.Get("Authorization"))
 		}
@@ -63,10 +62,9 @@ func TestMistralRoundTrip(t *testing.T) {
 			"model":    "voxtral-mini-latest",
 		})
 	}))
-	defer server.Close()
 
 	m := NewMistral("test-key", "voxtral-mini-latest")
-	m.baseURL = server.URL
+	m.baseURL, m.client = server.URL, server.client
 
 	tmp := filepath.Join(t.TempDir(), "test.ogg")
 	os.WriteFile(tmp, []byte("fake"), 0644)

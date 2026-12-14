@@ -13,6 +13,7 @@ import (
 )
 
 type OpenAI struct {
+	client       *http.Client
 	apiKey       string
 	defaultModel string
 	baseURL      string
@@ -20,6 +21,7 @@ type OpenAI struct {
 
 func NewOpenAI(apiKey, defaultModel string) *OpenAI {
 	return &OpenAI{
+		client:       http.DefaultClient,
 		apiKey:       apiKey,
 		defaultModel: defaultModel,
 		baseURL:      "https://api.openai.com",
@@ -50,7 +52,7 @@ func (o *OpenAI) Transcribe(ctx context.Context, audioPath string, opts Transcri
 	req.Header.Set("Authorization", "Bearer "+o.apiKey)
 	req.Header.Set("Content-Type", contentType)
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := o.client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("openai request failed: %w", err)
 	}

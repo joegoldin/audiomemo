@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -43,12 +42,12 @@ func TestElevenLabsUnsupportedOpts(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			// Use a server that returns 200 so we know validation catches it first
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := fixtureServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.WriteHeader(200)
 			}))
-			defer server.Close()
+
 			e2 := NewElevenLabs("key", "scribe_v2", false)
-			e2.baseURL = server.URL
+			e2.baseURL, e2.client = server.URL, server.client
 			_, err := e2.Transcribe(t.Context(), tmp, tc.opts)
 			if err == nil {
 				t.Errorf("expected error for unsupported option %s", tc.name)
@@ -130,7 +129,7 @@ func TestElevenLabsParseResponseDiarize(t *testing.T) {
 }
 
 func TestElevenLabsRoundTrip(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := fixtureServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("xi-api-key") != "test-key" {
 			t.Errorf("bad auth header: %s", r.Header.Get("xi-api-key"))
 		}
@@ -141,10 +140,9 @@ func TestElevenLabsRoundTrip(t *testing.T) {
 			"words":                []any{},
 		})
 	}))
-	defer server.Close()
 
 	e := NewElevenLabs("test-key", "scribe_v2", false)
-	e.baseURL = server.URL
+	e.baseURL, e.client = server.URL, server.client
 
 	tmp := filepath.Join(t.TempDir(), "test.ogg")
 	os.WriteFile(tmp, []byte("fake audio"), 0644)
@@ -162,7 +160,7 @@ func TestElevenLabsDeleteAfterTranscribe(t *testing.T) {
 	var deleteCalled atomic.Int32
 	tid := "txn_delete_me"
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := fixtureServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == "DELETE" {
 			deleteCalled.Add(1)
 			if r.URL.Path != "/v1/speech-to-text/transcripts/txn_delete_me" {
@@ -179,14 +177,13 @@ func TestElevenLabsDeleteAfterTranscribe(t *testing.T) {
 			"transcription_id":     tid,
 		})
 	}))
-	defer server.Close()
 
 	tmp := filepath.Join(t.TempDir(), "test.ogg")
 	os.WriteFile(tmp, []byte("fake audio"), 0644)
 
 	// storeInCloud=false: should delete
 	e := NewElevenLabs("test-key", "scribe_v2", false)
-	e.baseURL = server.URL
+	e.baseURL, e.client = server.URL, server.client
 	_, err := e.Transcribe(t.Context(), tmp, TranscribeOpts{})
 	if err != nil {
 		t.Fatal(err)
@@ -198,7 +195,7 @@ func TestElevenLabsDeleteAfterTranscribe(t *testing.T) {
 	// storeInCloud=true: should NOT delete
 	deleteCalled.Store(0)
 	e2 := NewElevenLabs("test-key", "scribe_v2", true)
-	e2.baseURL = server.URL
+	e2.baseURL, e2.client = server.URL, server.client
 	_, err = e2.Transcribe(t.Context(), tmp, TranscribeOpts{})
 	if err != nil {
 		t.Fatal(err)
@@ -212,7 +209,7 @@ func TestElevenLabsDeleteRetriesOn404(t *testing.T) {
 	var deleteCalls atomic.Int32
 	tid := "txn_eventual"
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := fixtureServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == "DELETE" {
 			n := deleteCalls.Add(1)
 			if n < 3 {
@@ -230,13 +227,12 @@ func TestElevenLabsDeleteRetriesOn404(t *testing.T) {
 			"transcription_id":     tid,
 		})
 	}))
-	defer server.Close()
 
 	tmp := filepath.Join(t.TempDir(), "test.ogg")
 	os.WriteFile(tmp, []byte("fake audio"), 0644)
 
 	e := NewElevenLabs("test-key", "scribe_v2", false)
-	e.baseURL = server.URL
+	e.baseURL, e.client = server.URL, server.client
 	e.deleteRetryDelay = 1 * time.Millisecond
 
 	if _, err := e.Transcribe(t.Context(), tmp, TranscribeOpts{}); err != nil {
@@ -251,7 +247,7 @@ func TestElevenLabsDeleteGivesUpAfter404s(t *testing.T) {
 	var deleteCalls atomic.Int32
 	tid := "txn_never_stored"
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := fixtureServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == "DELETE" {
 			deleteCalls.Add(1)
 			w.WriteHeader(http.StatusNotFound)
@@ -265,13 +261,12 @@ func TestElevenLabsDeleteGivesUpAfter404s(t *testing.T) {
 			"transcription_id":     tid,
 		})
 	}))
-	defer server.Close()
 
 	tmp := filepath.Join(t.TempDir(), "test.ogg")
 	os.WriteFile(tmp, []byte("fake audio"), 0644)
 
 	e := NewElevenLabs("test-key", "scribe_v2", false)
-	e.baseURL = server.URL
+	e.baseURL, e.client = server.URL, server.client
 	e.deleteRetryDelay = 1 * time.Millisecond
 
 	if _, err := e.Transcribe(t.Context(), tmp, TranscribeOpts{}); err != nil {
@@ -285,7 +280,7 @@ func TestElevenLabsDeleteGivesUpAfter404s(t *testing.T) {
 func ptr(f float64) *float64 { return &f }
 
 func TestElevenLabsTranscribeReader(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := fixtureServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f, hdr, err := r.FormFile("file")
 		if err != nil {
 			t.Fatalf("no file part: %v", err)
@@ -297,10 +292,9 @@ func TestElevenLabsTranscribeReader(t *testing.T) {
 		}
 		json.NewEncoder(w).Encode(map[string]any{"text": "from memory", "words": []any{}})
 	}))
-	defer server.Close()
 
 	e := NewElevenLabs("test-key", "scribe_v2", false)
-	e.baseURL = server.URL
+	e.baseURL, e.client = server.URL, server.client
 
 	result, err := e.TranscribeReader(t.Context(), strings.NewReader("in-memory audio"), "memo.ogg", TranscribeOpts{})
 	if err != nil {
