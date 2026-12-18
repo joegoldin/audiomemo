@@ -73,6 +73,28 @@ func TestCLILocalDefaultWithDiarization(t *testing.T) {
 	}
 }
 
+func TestCLIRecordLiveOnly(t *testing.T) {
+	cfg, _, dir := localCLIConfig(t)
+	// Stand in for the preview writer without starting a speech model.
+	if err := os.WriteFile(filepath.Join(dir, "ffmpeg"), []byte(`#!/bin/sh
+for arg do
+ case "$arg" in
+ *.ogg) printf 'audio' > "$arg"; printf 'Live words.\n' > "${arg%.ogg}-live.txt" ;;
+ esac
+done
+`), 0755); err != nil {
+		t.Fatal(err)
+	}
+	stdout, stderr, err := run(t, "record", "--config", cfg, "--no-tui", "--device", "mic", "--print", "text", "preview")
+	if err != nil || strings.TrimSpace(stdout) != "Live words." {
+		t.Fatalf("live output: %q %s %v", stdout, stderr, err)
+	}
+	files, err := filepath.Glob(filepath.Join(dir, "preview-*.txt"))
+	if err != nil || len(files) != 1 || !strings.HasSuffix(files[0], "-live.txt") {
+		t.Fatalf("expected only the live transcript: %v %v", files, err)
+	}
+}
+
 func TestCLIRecordRefinesAndPreservesPreview(t *testing.T) {
 	cfg, _, dir := localCLIConfig(t)
 	stdout, stderr, err := run(t, "record", "--config", cfg, "--no-tui", "--device", "mic", "-t", "--transcribe-args=--diarize", "integration")

@@ -35,12 +35,12 @@ var scribeCmd = &cobra.Command{
 	Use:   "scribe [flags] [name ...]",
 	Short: "Private live transcription: local models, no audio saved",
 	Long: `Transcribe your microphone live with the local NeMo models, and never write
-the audio to disk. Only the transcript is saved, at <name>.txt in the output
-directory.
+the audio to disk. Live text goes to <name>-live.txt. A different final
+transcript goes to <name>.txt.
 
 By default the audio is held in memory for the length of the run, so Q (or -t)
-can replace the live transcript with a final pass by the local batch model
-when you stop. With both Us and Them inputs selected, two independent live
+can run a final pass with the local batch model when you stop. With both Us
+and Them inputs selected, two independent live
 transcriptions run and the local final pass labels both sides in time order.
 With -r/--no-record no audio is retained for a final pass.
 
@@ -203,9 +203,8 @@ func runScribe(cmd *cobra.Command, args []string) error {
 	if err := record.EnsureOutputDir(outputDir); err != nil {
 		return fmt.Errorf("failed to create output dir: %w", err)
 	}
-	// The transcript is the only file this command writes, so it takes the
-	// name a recording would have had.
-	transcriptPath := filepath.Join(outputDir, record.GenerateFilename("txt", name))
+	finalPath := filepath.Join(outputDir, record.GenerateFilename("txt", name))
+	transcriptPath := liveTranscriptPathFor(finalPath)
 
 	// The encoded output goes to ffmpeg's null muxer. The audio that matters
 	// arrives on the PCM pipe, which feeds the preview and, unless -r, the
@@ -260,7 +259,7 @@ func runScribe(cmd *cobra.Command, args []string) error {
 		if !scNoRecord {
 			tap, previewPCM = tapPCM(rec.PCMReader)
 		}
-		err = streamer.Start(cmd.Context(), previewPCM, liveTranscriptPathFor(transcriptPath))
+		err = streamer.Start(cmd.Context(), previewPCM, transcriptPath)
 	}
 	if err != nil {
 		return fmt.Errorf("live transcription failed to start: %w", err)
@@ -319,7 +318,7 @@ func runScribe(cmd *cobra.Command, args []string) error {
 			}
 		}
 		if len(draft) > 0 {
-			if err := os.WriteFile(liveTranscriptPathFor(transcriptPath), []byte(strings.Join(draft, "\n")+"\n"), 0600); err != nil {
+			if err := os.WriteFile(transcriptPath, []byte(strings.Join(draft, "\n")+"\n"), 0600); err != nil {
 				return fmt.Errorf("failed to save live transcript: %w", err)
 			}
 		}
@@ -327,10 +326,6 @@ func runScribe(cmd *cobra.Command, args []string) error {
 
 	if rec.StoppedForSilence() {
 		fmt.Fprintf(os.Stderr, "Stopped after %s of silence.\n", stops.MaxSilence)
-	}
-
-	if _, err := promoteLiveTranscript(transcriptPath); err != nil {
-		fmt.Fprintf(os.Stderr, "Warning: failed to promote live transcript: %v\n", err)
 	}
 
 	// With no live text to fall back on, asking for text on stdout is consent
@@ -357,7 +352,8 @@ func runScribe(cmd *cobra.Command, args []string) error {
 			// is not a failed run.
 			fmt.Fprintf(os.Stderr, "Warning: final pass failed, keeping the live transcript: %v\n", err)
 		} else if text != "" {
-			if err := os.WriteFile(transcriptPath, []byte(text+"\n"), 0600); err != nil {
+			transcriptPath, err = saveBatchTranscript(finalPath, text+"\n")
+			if err != nil {
 				return fmt.Errorf("failed to save transcript: %w", err)
 			}
 		}

@@ -88,15 +88,13 @@ flags and positional name as `record`.
 ### scribe
 
 Private live transcription: the local NeMo models only, and no audio written
-to disk. The transcript is the only file saved, at `<name>-<timestamp>.txt`
-in the output directory (the live preview stays at `-live.txt`, as with
-`record`).
+to disk. Live text goes to `<name>-<timestamp>-live.txt`. A final pass saves
+`<name>-<timestamp>.txt` only if the text differs or there is no live transcript.
 
 By default the 16 kHz audio the preview hears is also held in memory (about
-115 MB an hour), so `Q` or `-t` can replace the live transcript with a
-**Parakeet TDT v3** final pass when you stop. That pass runs in a private
-loopback `nemo-speech serve` and receives the audio as an upload from memory,
-so unlike `transcribe` it never converts the recording to a temp file. It does
+115 MB an hour), so `Q` or `-t` can run a **Parakeet TDT v3** final pass when
+you stop. A private `nemo-speech serve` on loopback receives the audio from
+memory, so unlike `transcribe` it never writes a temporary audio file. It does
 not diarize, because NeMo diarization reads a file. With `-r` no audio is kept,
 not even in memory, and `Q` behaves like `q`.
 
@@ -368,7 +366,8 @@ See [diarization validation](docs/diarization-validation.md) for measured AMI
 reference results, scoring policy, and reproducible local scoring commands.
 
 - Live text is saved incrementally to `<recording>-live.txt`.
-- The final transcript is saved alongside the audio (`.txt`, `.json`, `.srt`, or `.vtt`).
+- The final pass saves `.txt` only if the text differs or there is no live transcript.
+  Other formats (`.json`, `.srt`, `.vtt`) are saved separately.
 - `q` preserves the preview; `Q` or `-t` also runs the final pass.
 - `--no-live-transcription` disables preview; combine with `-t` for batch-only.
 - `recw` remains local Whisper-only, without live preview.
@@ -402,9 +401,8 @@ What lands on stdout is `--print`:
     none   nothing
 
 The transcript `text` emits is the batch result when a batch pass ran, and the
-live transcript otherwise — the same file that ends up at `<name>.txt`. Asking
-for `text` without live transcription running implies a batch pass, since it is
-the only way to produce the words that were requested; speaker labels are
+live transcript otherwise. Asking for `text` without live transcription
+running implies a batch pass. Speaker labels are
 suppressed for it, as they are for `--stream`, because the text is headed
 somewhere it will be read as prose. Pass `--transcribe-args "--diarize"` to keep
 them.

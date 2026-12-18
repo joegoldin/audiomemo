@@ -64,11 +64,7 @@ func validatePrintFlags(changed bool, mode printMode, streamFlag, clips bool) er
 	return nil
 }
 
-// resolveStdoutText picks the transcript --print text should emit. The
-// precedence matches what the run leaves on disk at <base>.txt: the batch pass
-// wins when it ran and produced text, because it is the higher-quality
-// diarised result, and the promoted live transcript is the fallback.
-//
+// resolveStdoutText prefers the batch result and falls back to the live file.
 // An unreadable or blank transcript is reported as no transcript. Writing a
 // read error to stdout would put it on the user's clipboard.
 func resolveStdoutText(batchText, transcriptPath string, readFile func(string) ([]byte, error)) string {

@@ -113,63 +113,50 @@ func TestBuildPostTranscribeArgsRecwRequiresLocalWhisper(t *testing.T) {
 	}
 }
 
-func TestPromoteLiveTranscript(t *testing.T) {
-	dir := t.TempDir()
-	audio := filepath.Join(dir, "memo.ogg")
-	live := filepath.Join(dir, "memo-live.txt")
-	if err := os.WriteFile(live, []byte("hello world\n"), 0644); err != nil {
-		t.Fatal(err)
-	}
-
-	promoted, err := promoteLiveTranscript(audio)
-	if err != nil {
-		t.Fatalf("promote failed: %v", err)
-	}
-	want := filepath.Join(dir, "memo.txt")
-	if promoted != want {
-		t.Errorf("expected promoted path %q, got %q", want, promoted)
-	}
-	data, err := os.ReadFile(want)
-	if err != nil {
-		t.Fatalf("canonical transcript not written: %v", err)
-	}
-	if string(data) != "hello world\n" {
-		t.Errorf("unexpected content: %q", data)
-	}
-	if _, err := os.Stat(live); err != nil {
-		t.Errorf("live file should be preserved: %v", err)
-	}
-}
-
-func TestPromoteLiveTranscriptMissing(t *testing.T) {
-	dir := t.TempDir()
-	audio := filepath.Join(dir, "memo.ogg")
-
-	promoted, err := promoteLiveTranscript(audio)
-	if err != nil {
-		t.Fatalf("expected nil error for missing live file, got %v", err)
-	}
-	if promoted != "" {
-		t.Errorf("expected no promotion, got %q", promoted)
-	}
-	if _, err := os.Stat(filepath.Join(dir, "memo.txt")); !os.IsNotExist(err) {
-		t.Error("canonical transcript should not exist")
-	}
-}
-
-func TestPromoteLiveTranscriptEmpty(t *testing.T) {
-	dir := t.TempDir()
-	audio := filepath.Join(dir, "memo.ogg")
-	if err := os.WriteFile(filepath.Join(dir, "memo-live.txt"), []byte("  \n\n"), 0644); err != nil {
-		t.Fatal(err)
-	}
-
-	promoted, err := promoteLiveTranscript(audio)
-	if err != nil {
-		t.Fatalf("expected nil error for blank live file, got %v", err)
-	}
-	if promoted != "" {
-		t.Errorf("expected skip for blank live file, got %q", promoted)
+func TestSaveBatchTranscript(t *testing.T) {
+	for _, tc := range []struct {
+		name, live, batch string
+		reuseLive         bool
+	}{
+		{"matching", "hello\n", "hello\n", true},
+		{"no trailing newline", "hello\n", "hello", true},
+		{"different", "hello\n", "Hello!\n", false},
+		{"empty preview", "\n", "hello", false},
+		{"batch only", "", "hello", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			live := filepath.Join(dir, "memo-live.txt")
+			final := filepath.Join(dir, "memo.txt")
+			if tc.live != "" {
+				if err := os.WriteFile(live, []byte(tc.live), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, err := saveBatchTranscript(final, tc.batch)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := final
+			if tc.reuseLive {
+				want = live
+				if _, err := os.Stat(final); !os.IsNotExist(err) {
+					t.Fatal("duplicate transcript saved")
+				}
+			} else if data, err := os.ReadFile(final); err != nil || string(data) != tc.batch {
+				t.Fatalf("final text: %q, %v", data, err)
+			}
+			if got != want {
+				t.Fatalf("path = %q, want %q", got, want)
+			}
+			if tc.live == "" {
+				if _, err := os.Stat(live); !os.IsNotExist(err) {
+					t.Fatal("unexpected live transcript")
+				}
+			} else if data, err := os.ReadFile(live); err != nil || string(data) != tc.live {
+				t.Fatalf("live text: %q, %v", data, err)
+			}
+		})
 	}
 }
 

@@ -220,9 +220,9 @@ func runTranscribeFile(cmd *cobra.Command, audioPath, savePath string) error {
 	// An explicit destination replaces auto-save; comparison runs must not
 	// overwrite an existing transcript beside the original recording.
 	if savePath != "" && (tOutput == "" || tOutput == "-") {
-		transcriptPath := savePath
-		if err := os.WriteFile(transcriptPath, []byte(output), 0600); err != nil {
-			fmt.Fprintf(os.Stderr, "Warning: failed to save transcript to %s: %v\n", transcriptPath, err)
+		transcriptPath, err := saveBatchTranscript(savePath, output)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Warning: failed to save transcript to %s: %v\n", savePath, err)
 		} else if tVerbose {
 			fmt.Fprintf(os.Stderr, "Saved transcript to %s\n", transcriptPath)
 		}
@@ -278,6 +278,25 @@ func transcriptPathFor(audioPath string, format transcribe.OutputFormat) string 
 	}
 	base := strings.TrimSuffix(audioPath, filepath.Ext(audioPath))
 	return base + ext
+}
+
+func saveBatchTranscript(path, text string) (string, error) {
+	if live := batchTranscriptPath(path, text); live != path {
+		return live, nil
+	}
+	return path, os.WriteFile(path, []byte(text), 0600)
+}
+
+// batchTranscriptPath reuses a matching live transcript for automatic text
+// output. The live writer terminates lines; batch backends may omit the newline.
+func batchTranscriptPath(path, text string) string {
+	if filepath.Ext(path) == ".txt" {
+		live := liveTranscriptPathFor(path)
+		if data, err := os.ReadFile(live); err == nil && strings.TrimSpace(string(data)) == strings.TrimSpace(text) {
+			return live
+		}
+	}
+	return path
 }
 
 // liveTranscriptPathFor returns the path for the live realtime transcript

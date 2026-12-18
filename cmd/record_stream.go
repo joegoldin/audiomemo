@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"os/signal"
 	"strings"
@@ -162,12 +161,6 @@ func runRecordStream(
 	}
 	pumps.Wait()
 
-	if promoted, err := promoteLiveTranscript(opts.OutputPath); err != nil {
-		em.Error(stream.ScopeRecord, false, fmt.Errorf("promoting live transcript: %w", err))
-	} else if promoted != "" {
-		_ = promoted
-	}
-
 	emitFinal(em, cfg, opts.OutputPath, streamer, batchTranscribe)
 
 	em.End(stream.EndEvent{
@@ -199,14 +192,12 @@ func backendFromArgs(cfg *config.Config, args []string) string {
 
 // emitFinal writes at most one final event. The batch pass wins when it ran
 // and produced text, because it is the diarised, higher-quality result; the
-// live transcript is the fallback when batch was not asked for or failed,
-// mirroring how the TUI path promotes <base>-live.txt before overwriting it.
+// live transcript is the fallback when batch was not asked for or failed.
 func emitFinal(em *stream.Emitter, cfg *config.Config, audioPath string, streamer *transcribe.Streamer, batchTranscribe bool) {
 	liveText := ""
 	if streamer != nil {
 		liveText = strings.TrimSpace(streamer.FullText())
 	}
-	transcriptPath := transcriptPathFor(audioPath, transcribe.FormatText)
 
 	if batchTranscribe {
 		text, args, err := runPostTranscribeCapture(audioPath, true)
@@ -216,7 +207,7 @@ func emitFinal(em *stream.Emitter, cfg *config.Config, audioPath string, streame
 			em.Final(stream.FinalEvent{
 				Text:           text,
 				Path:           audioPath,
-				TranscriptPath: transcriptPath,
+				TranscriptPath: batchTranscriptPath(transcriptPathFor(audioPath, transcribe.FormatText), text),
 				Backend:        backendFromArgs(cfg, args),
 				Source:         stream.SourceBatch,
 			})
@@ -230,7 +221,7 @@ func emitFinal(em *stream.Emitter, cfg *config.Config, audioPath string, streame
 	em.Final(stream.FinalEvent{
 		Text:           liveText,
 		Path:           audioPath,
-		TranscriptPath: transcriptPath,
+		TranscriptPath: liveTranscriptPathFor(audioPath),
 		Backend:        streamer.Name(),
 		Source:         stream.SourceLive,
 	})

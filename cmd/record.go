@@ -58,7 +58,7 @@ with the mic level.
 Live preview uses local NeMo first, with ElevenLabs fallback only in auto mode
 when a key is configured. --no-live-transcription disables preview. Press q to
 save the recording and preview, or Q (or pass -t) to also run final transcription.
-Preview text is preserved at <name>-live.txt; the final pass writes <name>.txt.
+Preview text is preserved at <name>-live.txt; a different final result goes to <name>.txt.
 
 An optional name can be passed as positional arguments to label the recording.
 Multiple words are joined with underscores.
@@ -408,15 +408,6 @@ func runRecord(cmd *cobra.Command, args []string) error {
 		fmt.Fprintf(os.Stderr, "Stopped after %s of silence.\n", stops.MaxSilence)
 	}
 
-	// Promote the live transcript to the canonical <base>.txt so a transcript
-	// always exists. When batch transcription runs next (Q or -t), it
-	// overwrites the canonical file with the higher-quality result.
-	if promoted, err := promoteLiveTranscript(outputPath); err != nil {
-		fmt.Fprintf(os.Stderr, "Warning: failed to promote live transcript: %v\n", err)
-	} else if promoted != "" && rVerbose {
-		fmt.Fprintf(os.Stderr, "Saved live transcript to %s\n", promoted)
-	}
-
 	// The path goes out before transcription starts, so `record --print path`
 	// answers as soon as the recording is safe on disk.
 	if stdoutMode == printPath || stdoutMode == printBoth {
@@ -425,9 +416,6 @@ func runRecord(cmd *cobra.Command, args []string) error {
 
 	batchText := ""
 	if shouldTranscribe {
-		// Batch transcribe overwrites the promoted live transcript at
-		// <base>.txt with the diarized full result. The live preview is
-		// preserved at <base>-live.txt.
 		text, _, err := runPostTranscribeCapture(outputPath, wantsStdoutText(stdoutMode))
 		if err != nil {
 			return err
@@ -436,7 +424,7 @@ func runRecord(cmd *cobra.Command, args []string) error {
 	}
 
 	if wantsStdoutText(stdoutMode) {
-		text := resolveStdoutText(batchText, transcriptPathFor(outputPath, transcribe.FormatText), os.ReadFile)
+		text := resolveStdoutText(batchText, liveTranscriptPathFor(outputPath), os.ReadFile)
 		if text == "" {
 			fmt.Fprintln(os.Stderr, "Warning: no transcript was produced; recording saved to "+outputPath)
 			return nil
@@ -584,9 +572,6 @@ func runClips(cfg *config.Config, name, format string, sampleRate, channels int,
 			}
 			savedPaths = append(savedPaths, outputPath)
 			fmt.Println(outputPath)
-			if _, perr := promoteLiveTranscript(outputPath); perr != nil {
-				fmt.Fprintf(os.Stderr, "Warning: failed to promote live transcript: %v\n", perr)
-			}
 		}
 
 		if model.ShouldTranscribe() {
@@ -695,30 +680,6 @@ func preferredLocalWhisperBackend(lookPath func(string) (string, error)) (string
 		return "whisper", nil
 	}
 	return "", fmt.Errorf("recw requires a local Whisper backend: install whisper-cpp (whisper-cli) or whisper")
-}
-
-// promoteLiveTranscript copies the live transcript (<base>-live.txt) to the
-// canonical transcript path (<base>.txt) so a transcript always exists after
-// recording, even without a batch run. The live file is preserved; a later
-// batch transcription overwrites the canonical file with the diarized result.
-// Missing or blank live files are skipped (returns "", nil).
-func promoteLiveTranscript(audioPath string) (string, error) {
-	livePath := liveTranscriptPathFor(audioPath)
-	data, err := os.ReadFile(livePath)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return "", nil
-		}
-		return "", err
-	}
-	if strings.TrimSpace(string(data)) == "" {
-		return "", nil
-	}
-	dest := transcriptPathFor(audioPath, transcribe.FormatText)
-	if err := os.WriteFile(dest, data, 0600); err != nil {
-		return "", err
-	}
-	return dest, nil
 }
 
 // Preview must obey the same privacy choice and configuration as the final pass.

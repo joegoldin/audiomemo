@@ -112,7 +112,7 @@ func TestValidatePrintFlags(t *testing.T) {
 
 func TestResolveStdoutText(t *testing.T) {
 	transcript := filepath.Join("/tmp", "rec.txt")
-	readOK := func(string) ([]byte, error) { return []byte("promoted live text\n"), nil }
+	readOK := func(string) ([]byte, error) { return []byte("live text\n"), nil }
 	readMissing := func(string) ([]byte, error) { return nil, fs.ErrNotExist }
 	readBlank := func(string) ([]byte, error) { return []byte("  \n\n"), nil }
 	readBroken := func(string) ([]byte, error) { return nil, errors.New("disk on fire") }
@@ -130,15 +130,15 @@ func TestResolveStdoutText(t *testing.T) {
 			want:      "batch text",
 		},
 		{
-			name:     "falls back to the promoted transcript",
+			name:     "falls back to the live transcript",
 			readFile: readOK,
-			want:     "promoted live text",
+			want:     "live text",
 		},
 		{
 			name:      "blank batch text falls back",
 			batchText: "   \n",
 			readFile:  readOK,
-			want:      "promoted live text",
+			want:      "live text",
 		},
 		{
 			name:     "no transcript at all yields nothing",
